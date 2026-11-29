@@ -1,0 +1,391 @@
+// Socle web — exigences système propres aux applications web.
+// Réutilisable tel quel : « l'application » désigne l'application web qui adopte ce socle.
+// S'ajoute à socle_commun.sysreq, qui s'applique aussi au web : les traceurs y sont des cookies.
+// Une application l'adopte par une exigence de conformité dans son propre .sysreq, qui précise aussi ses paramètres
+// et ses dérogations (README.md). Le socle ne cite aucune application.
+// Contextes : Impression (IMP), Sobriété (SOB), Déploiement (DEP), Référencement (REF), Sécurité web (SWB),
+//             Accessibilité web (WAC), Journaux et mesure web (JRW).
+// Identifiants réservés, à ne pas attribuer : REQ-DEP-003 et 004.
+
+// -----------------------------------------------------------------------------
+// Impression — mode imprimable
+// -----------------------------------------------------------------------------
+
+requirements "Impression" scoped-to Impression {
+  prd-source "organisation.prd"
+
+  REQ-IMP-001 "Mode imprimable" : event-driven
+    source "AC-902-01, AC-902-02"
+    :: "Se concentrer sur le contenu et économiser l'encre"
+    "Quand un utilisateur active le mode imprimable d'une page, l'application doit afficher le seul contenu
+     de cette page, en texte sombre sur fond clair, sans menus, barres de navigation, boutons d'action,
+     pied de page ni emplacements de composants tiers."
+    priority should
+
+  REQ-IMP-002 "Impression d'une page" : event-driven
+    depends-on REQ-IMP-001
+    source "AC-902-03"
+    :: "Beaucoup impriment directement depuis leur navigateur sans chercher de mode dédié"
+    "Quand un utilisateur imprime une page, l'application doit appliquer à l'impression la mise en page
+     du mode imprimable."
+    priority should
+
+  REQ-IMP-003 "Sortie du mode imprimable" : ubiquitous
+    depends-on REQ-IMP-001
+    source "AC-902-04"
+    :: "La navigation étant masquée, l'utilisateur ne doit pas rester bloqué dans ce mode"
+    "L'application doit afficher dans le mode imprimable une commande qui rétablit l'affichage précédent
+     de la page et qui n'apparaît pas à l'impression."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Sobriété — empreinte technique la plus faible
+// -----------------------------------------------------------------------------
+// Les choix de réalisation (HTML et CSS d'abord, JavaScript découpé par page et seulement là où
+// il est nécessaire, pas de framework sans besoin avéré) relèvent de l'architecture (.arch) ;
+// ce bloc n'en fixe que les effets mesurables. Valeurs de départ, à ajuster après les premières mesures.
+
+requirements "Sobriété" scoped-to Sobriete {
+  prd-source "organisation.prd"
+
+  REQ-SOB-001 "Pages publiques sans JavaScript" : ubiquitous
+    source "Constraint: Sobriété numérique"
+    :: "Pousse vers le HTML et le CSS : le JavaScript n'enrichit que ce qui marche déjà sans lui ;
+        gain aussi en accessibilité, en robustesse et en indexabilité (REQ-REF)"
+    "L'application doit garder ses pages publiques consultables, et leurs liens et formulaires utilisables,
+     lorsque JavaScript est désactivé dans le navigateur."
+    priority should
+
+  REQ-SOB-002 "Poids d'une page" : ubiquitous
+    source "Constraint: Sobriété numérique"
+    :: "Valeur de départ : environ cinq fois moins que la page web médiane ; les composants tiers
+        chargés après un clic (REQ-TRC-007 de socle_commun.sysreq) ne comptent pas"
+    "L'application doit limiter à 500 Ko les données transférées au premier chargement de chacune
+     de ses pages, ressources comprises."
+    priority should
+
+  REQ-SOB-003 "Poids du JavaScript" : ubiquitous
+    source "Constraint: Sobriété numérique"
+    :: "Le JavaScript est la ressource la plus coûteuse à télécharger et à exécuter, surtout sur un téléphone ancien"
+    "L'application doit limiter à 50 Ko compressés le JavaScript chargé par chacune de ses pages."
+    priority should
+
+  REQ-SOB-004 "Code chargé utile" : ubiquitous
+    source "Constraint: Sobriété numérique"
+    :: "Version vérifiable de « ne pas tout mettre dans un seul fichier » : chaque page ne charge que son code ;
+        mesurable avec l'outil de couverture du navigateur"
+    "L'application doit utiliser sur chaque page au moins 70 % du code JavaScript et CSS que cette page charge."
+    priority should
+
+  REQ-SOB-005 "Score d'écoconception" : ubiquitous
+    source "Constraint: Sobriété numérique"
+    :: "Mesure globale qui ajoute aux poids le nombre de requêtes et la taille de la page (éléments HTML) ;
+        voir aussi le référentiel RGESN"
+    "L'application doit obtenir un score EcoIndex d'au moins B sur chacune de ses pages principales."
+    priority should
+
+  REQ-SOB-006 "Ressources statiques en cache" : event-driven
+    source "Constraint: Sobriété numérique"
+    :: "Ne pas retélécharger ce qui n'a pas changé ; le cache du navigateur sert la technique,
+        il n'identifie personne et n'est pas un traceur"
+    "Quand un utilisateur revient sur une page déjà visitée, l'application doit lui faire réutiliser
+     depuis le cache de son navigateur les ressources statiques qui n'ont pas changé."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Déploiement et mises à jour — chaque utilisateur voit la dernière version
+// -----------------------------------------------------------------------------
+// Le moyen (empreinte de version dans le nom des fichiers CSS, JS et images, en-têtes de cache des pages)
+// relève de l'architecture (.arch) ; ce bloc fixe le résultat attendu.
+// Mise à jour des applications installées (mobile, bureau) : socle_app_installee.sysreq.
+
+requirements "Déploiement et mises à jour" scoped-to Deploiement {
+  prd-source "organisation.prd"
+
+  REQ-DEP-001 "Ressources à jour après un déploiement" : event-driven
+    depends-on REQ-SOB-006
+    source "Constraint: Mise à jour à chaque déploiement"
+    :: "Complète REQ-SOB-006 : le cache garde ce qui n'a pas changé, mais ne doit jamais servir une version périmée,
+        sinon pages et code de deux versions se mélangent"
+    "Quand une nouvelle version de l'application est déployée, l'application doit faire charger
+     à chaque utilisateur, dès sa page suivante, les pages et ressources de cette version plutôt que
+     celles d'une version précédente gardées en cache."
+    priority must
+
+  REQ-DEP-002 "Adresses des pages stables" : ubiquitous
+    source "Constraint: Mise à jour à chaque déploiement"
+    :: "Les marque-pages, les liens partagés, les liens envoyés par e-mail (notifications, connexion)
+        et le référencement doivent survivre aux déploiements : la version se marque sur les ressources,
+        pas sur l'adresse des pages"
+    "L'application doit conserver d'une version à l'autre l'adresse de chacune de ses pages."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Référencement — pages publiques naturellement indexables
+// -----------------------------------------------------------------------------
+// Le contenu des pages publiques est lisible sans JavaScript (REQ-SOB-001) et leur adresse est stable
+// (REQ-DEP-002) : ces deux exigences sont la base de l'indexabilité et ne sont pas répétées ici.
+
+requirements "Référencement" scoped-to Referencement {
+  prd-source "organisation.prd"
+
+  REQ-REF-001 "Une adresse par contenu" : ubiquitous
+    depends-on REQ-DEP-002
+    source "Constraint: Indexabilité naturelle"
+    :: "Un moteur de recherche indexe des adresses : un même contenu sous plusieurs adresses se dilue,
+        un contenu sans adresse propre n'existe pas pour lui"
+    "L'application doit donner à chaque contenu public une adresse propre, lisible et sans identifiant
+     de session, et déclarer cette adresse comme adresse de référence sur toute autre page qui affiche ce contenu."
+    priority must
+
+  REQ-REF-002 "Titre et description de chaque page" : ubiquitous
+    source "Constraint: Indexabilité naturelle"
+    :: "Ce sont eux qu'affichent les résultats de recherche"
+    "L'application doit fournir pour chaque page publique un titre et une description propres à son contenu."
+    priority must
+
+  REQ-REF-003 "Structure des titres" : ubiquitous
+    source "Constraint: Indexabilité naturelle"
+    :: "Sert à la fois les moteurs de recherche et les lecteurs d'écran"
+    "L'application doit structurer chaque page publique avec un seul titre principal et une hiérarchie
+     de sous-titres sans niveau sauté."
+    priority should
+
+  REQ-REF-004 "Plan du site" : ubiquitous
+    source "Constraint: Indexabilité naturelle"
+    :: "Faire découvrir aux moteurs toutes les pages publiques, y compris celles peu liées entre elles"
+    "L'application doit publier un plan du site lisible par les moteurs de recherche qui liste
+     toutes ses pages publiques."
+    priority should
+
+  REQ-REF-005 "Pages privées exclues de l'indexation" : ubiquitous
+    source "Constraint: Indexabilité naturelle"
+    :: "Les pages d'un utilisateur connecté (ses données, ses préférences) n'ont pas à apparaître dans un moteur de recherche"
+    "L'application doit demander aux moteurs de recherche de ne pas indexer les pages réservées
+     aux utilisateurs connectés."
+    priority must
+
+  REQ-REF-006 "Une adresse par langue" : optional
+    depends-on REQ-REF-001
+    source "Constraint: Indexabilité naturelle"
+    :: "Un moteur n'a pas de cookie : si la langue ne se lisait que dans le traceur de préférences
+        (REQ-TRC-002 de socle_commun.sysreq), une seule langue serait indexée. Le traceur ne sert plus
+        qu'à retrouver la langue préférée à l'arrivée"
+    "Là où l'application propose plusieurs langues, l'application doit donner à chaque version linguistique
+     d'une page publique sa propre adresse et y signaler les adresses des autres versions."
+    priority must
+}
+
+
+// -----------------------------------------------------------------------------
+// Sécurité web — protections propres aux navigateurs
+// -----------------------------------------------------------------------------
+// S'ajoute à la sécurité du serveur (socle_commun.sysreq, REQ-SEC), qui s'applique aussi au web.
+
+requirements "Sécurité web" scoped-to SecuriteWeb {
+  prd-source "organisation.prd"
+
+  REQ-SWB-001 "Redirection vers HTTPS" : event-driven
+    source "Constraint: Sécurité"
+    :: "Un utilisateur qui tape l'adresse sans « https » doit arriver sur la version chiffrée"
+    "Quand un navigateur demande une page de l'application sans chiffrement, l'application doit le rediriger
+     vers la même adresse en HTTPS."
+    priority must
+
+  REQ-SWB-002 "HTTPS imposé aux visites suivantes" : ubiquitous
+    depends-on REQ-SWB-001
+    source "Constraint: Sécurité"
+    :: "Après une première visite, le navigateur ne doit plus jamais tenter de connexion en clair (HSTS)"
+    "L'application doit demander au navigateur de n'utiliser que HTTPS pour elle pendant au moins un an."
+    priority must
+
+  REQ-SWB-003 "Jeton anti-falsification" : unwanted
+    source "Constraint: Sécurité"
+    :: "Empêcher un autre site de faire agir le navigateur d'un utilisateur connecté à son insu (CSRF) ;
+        les liens d'action envoyés par e-mail portent leur propre jeton, à portée limitée"
+    "Si une requête qui modifie des données ne porte pas un jeton anti-falsification valide associé
+     à la session de l'utilisateur, alors l'application doit la rejeter sans la traiter."
+    priority must
+
+  REQ-SWB-004 "Attributs des cookies" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Secure : jamais transmis en clair ; SameSite : pas envoyé par les requêtes venues d'un autre site ;
+        HttpOnly : illisible par un script injecté. Le cookie de préférences d'affichage reste lisible
+        par script pour appliquer le mode sans clignotement"
+    "L'application doit déposer chacun de ses cookies avec les attributs Secure et SameSite (Lax au minimum),
+     et le cookie de session comme le cookie temporaire de connexion avec l'attribut HttpOnly en plus."
+    priority must
+
+  REQ-SWB-005 "Politique de sécurité du contenu" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Deuxième barrière contre l'exécution de code injecté (CSP) ; les fournisseurs tiers ne sont autorisés
+        qu'une fois activés par un clic (REQ-TRC-007 de socle_commun.sysreq)"
+    "L'application doit servir chaque page avec une politique de sécurité du contenu qui n'autorise
+     que les scripts, styles et ressources de ses propres origines et des fournisseurs tiers activés,
+     et qui interdit les scripts écrits dans la page sans signature."
+    priority must
+
+  REQ-SWB-006 "Données affichées comme du texte" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Première barrière contre le XSS : une donnée saisie par un utilisateur ou reçue d'une source externe
+        (fournisseur de données, autre service) peut contenir du code"
+    "L'application doit afficher toute donnée provenant d'un utilisateur ou d'une source externe comme du texte,
+     sans jamais l'interpréter comme du balisage ou du code."
+    priority must
+
+  REQ-SWB-007 "Pas d'affichage dans le cadre d'un autre site" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Empêcher un autre site d'afficher l'application sous un calque trompeur pour faire cliquer l'utilisateur"
+    "L'application doit interdire l'affichage de ses pages dans un cadre d'un autre site."
+    priority must
+
+  REQ-SWB-008 "Scripts et styles servis par l'application" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Un réseau de diffusion tiers compromis compromettrait l'application ; va dans le sens de la sobriété
+        et de REQ-TRC-001. Hors composants tiers activés par un clic"
+    "L'application doit servir depuis ses propres origines tous les scripts et feuilles de style qui lui appartiennent."
+    priority should
+
+  REQ-SWB-009 "Pas de jeton dans les adresses ni dans le stockage du navigateur" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Une adresse se retrouve dans l'historique, les journaux et chez les autres sites ; le stockage du navigateur
+        est lisible par un script injecté. Seuls les liens envoyés par e-mail portent un jeton dans l'adresse,
+        à usage unique ou à portée limitée (lien de connexion, lien d'action)"
+    "L'application ne doit placer aucun jeton d'authentification dans l'adresse d'une page ni dans un stockage
+     du navigateur lisible par script, en dehors des liens envoyés par e-mail."
+    priority must
+
+  REQ-SWB-010 "Adresse transmise aux autres sites" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "L'adresse complète d'une page peut révéler ce que l'utilisateur consulte"
+    "L'application doit ne transmettre aux autres sites, lorsqu'un utilisateur les rejoint depuis elle,
+     que son origine et jamais l'adresse complète de la page."
+    priority should
+
+  REQ-SWB-011 "Redirections limitées aux adresses autorisées" : unwanted
+    source "Constraint: Sécurité"
+    :: "Une adresse de retour (après connexion, par exemple) ne doit pas servir à envoyer l'utilisateur
+        vers un site d'hameçonnage sous le nom de l'application"
+    "Si une adresse de redirection reçue dans une requête mène hors des adresses autorisées de l'application,
+     alors l'application doit refuser cette redirection."
+    priority must
+
+  REQ-SWB-012 "Type des ressources imposé" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Empêcher qu'un fichier envoyé comme image soit exécuté comme un script"
+    "L'application doit servir chaque ressource avec son type déclaré et interdire au navigateur d'en deviner un autre."
+    priority should
+
+  REQ-SWB-013 "Fonctions du navigateur désactivées" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Moindre privilège : caméra, micro, géolocalisation, paiement… ne sont accessibles à aucun script
+        tant que l'application n'en a pas besoin"
+    "L'application doit interdire à ses pages l'usage des fonctions du navigateur dont elle ne se sert pas."
+    priority could
+
+  REQ-SWB-014 "Fichiers explicitement publiés" : unwanted
+    source "Constraint: Livraison minimale"
+    :: "Deuxième barrière derrière REQ-LIV-001 de socle_commun.sysreq : un fichier déployé par erreur (historique
+        de versions, configuration, sauvegarde) reste inaccessible ; pas de listage de répertoire"
+    "Si une requête vise un fichier que l'application n'a pas explicitement publié, alors l'application
+     doit répondre comme si ce fichier n'existait pas."
+    priority must
+
+  REQ-SWB-015 "Ouvrir un lien d'e-mail ne déclenche rien" : event-driven
+    depends-on REQ-SWB-009
+    source "Constraint: Sécurité"
+    :: "Les antivirus et les aperçus de messagerie ouvrent les liens à la place du destinataire : ils pourraient
+        consommer un lien de connexion ou désinscrire quelqu'un. La page affiche un bouton, utilisable sans JavaScript
+        (REQ-SOB-001), et seul cet appui agit. Le bouton de désinscription intégré aux messageries (RFC 8058), qui envoie
+        une requête distincte de l'ouverture du lien, reste permis"
+    "Quand un lien envoyé par e-mail qui porte un jeton est ouvert, l'application doit afficher une page qui propose
+     l'action, sans exécuter cette action ni consommer le jeton avant la confirmation de l'utilisateur."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Accessibilité web — spécificités des navigateurs
+// -----------------------------------------------------------------------------
+// S'ajoute à l'accessibilité commune (socle_commun.sysreq, REQ-ACC).
+
+
+requirements "Accessibilité" scoped-to AccessibiliteWeb {
+  prd-source "organisation.prd"
+
+  REQ-WAC-001 "Accès direct au contenu" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 2.4.1 ; ne pas reparcourir le menu à chaque page"
+    "L'application doit proposer en tête de chaque page un lien, utilisable au clavier, qui mène directement
+     au contenu principal."
+    priority must
+
+  REQ-WAC-002 "Zoom non bloqué" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.4.4 et 1.4.10 ; certaines pages bloquent le zoom sur téléphone"
+    "L'application ne doit pas empêcher l'utilisateur de zoomer ses pages."
+    priority must
+
+  REQ-WAC-003 "Finalité des champs personnels" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.3.5 ; permet le remplissage automatique (e-mail, nom)"
+    "L'application doit déclarer la finalité de chaque champ qui recueille une donnée personnelle de l'utilisateur."
+    priority must
+
+  REQ-WAC-004 "Couleurs imposées par l'utilisateur" : state-driven
+    source "Constraint: Accessibilité"
+    :: "Mode à contraste élevé du système ou du navigateur"
+    "Tant que le navigateur impose les couleurs choisies par l'utilisateur, l'application doit garder
+     son contenu et ses fonctions visibles."
+    priority should
+
+  REQ-WAC-005 "Liseurs d'écran sur le web" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "Couples liseur et navigateur les plus courants ; vérifié par des tests manuels, les outils automatiques
+        ne détectant qu'une partie des défauts"
+    "L'application doit être entièrement utilisable avec NVDA sous Firefox, VoiceOver sous Safari (macOS et iOS)
+     et TalkBack sous Chrome."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Journaux et mesure web — spécificités des navigateurs
+// -----------------------------------------------------------------------------
+// S'ajoute à socle_commun.sysreq (REQ-SEC-013, REQ-JRN).
+
+requirements "Journaux et mesure web" scoped-to JournauxMesureWeb {
+  prd-source "organisation.prd"
+
+  REQ-JRW-001 "Provenance des visites" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Savoir quels sites et moteurs amènent des visites ; le site d'origine seul, jamais l'adresse complète"
+    "L'application doit compter par jour, pour chaque page, les consultations par site d'origine, sans aucune donnée
+     qui permette de reconnaître une personne."
+    priority should
+
+  REQ-JRW-002 "Violations de la politique de contenu" : event-driven
+    depends-on REQ-SWB-005
+    source "Constraint: Traçabilité et mesure"
+    :: "Signe d'une injection ou d'un composant non autorisé ; complète REQ-SWB-005. Le signalement d'un navigateur
+        peut être falsifié : il est validé et limité comme toute entrée (REQ-SEC-004, REQ-SEC-007 de socle_commun.sysreq)"
+    "Quand un navigateur signale une violation de la politique de sécurité du contenu, l'application doit l'inscrire
+     au journal de sécurité avec la page et la ressource concernées."
+    priority must
+
+  REQ-JRW-003 "Robots comptés à part" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Sans cela, la fréquentation d'une page publique est surtout celle des moteurs ; un robot qui ne se déclare pas
+        reste compté comme une visite"
+    "L'application doit compter séparément les consultations des robots qui se déclarent comme tels."
+    priority should
+
+  REQ-JRW-004 "Erreurs dans le navigateur" : event-driven
+    source "Constraint: Traçabilité et mesure"
+    :: "Une page cassée chez l'utilisateur ne se voit pas côté serveur. Compteur anonyme, possible seulement
+        si JavaScript fonctionne"
+    "Quand un script de l'application échoue dans un navigateur, l'application doit compter cette erreur par page,
+     sans aucune donnée qui permette de reconnaître une personne."
+    priority should
+}

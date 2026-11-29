@@ -1,0 +1,279 @@
+// Politiques de l'organisation — PRD
+// Règles communes à toutes les applications de l'organisation, quelle que soit leur technologie.
+// Elles sont formalisées en exigences dans socle_commun.sysreq, socle_compte.sysreq, socle_web.sysreq
+// et socle_app_installee.sysreq
+// (prd-source "organisation.prd"). Chaque application les adopte dans son propre PRD et son propre .sysreq.
+// Ce document ne cite aucune application.
+// Identifiants : numérotés à partir de 901, pour ne pas se confondre avec ceux des applications.
+
+product "Politiques de l'organisation" {
+
+  vision "Toutes les applications de l'organisation partagent les mêmes engagements envers leurs utilisateurs :
+          respect de la vie privée sans bandeau de consentement, accessibilité sur tous les écrans,
+          sobriété, sécurité et qualité. Ces engagements sont décidés une fois, ici, et chaque application
+          n'a plus qu'à les appliquer."
+
+  problem {
+    situation "L'organisation développe plusieurs applications, web ou installées, qui rencontrent toutes les mêmes
+               questions : cookies et consentement, affichage, sécurité, performance, référencement, tests, déploiement."
+    complication "Traitées application par application, ces questions reçoivent des réponses différentes et incomplètes :
+                  une application oublie la limite de débit, une autre ajoute un bandeau cookies, une troisième
+                  ne s'affiche pas sur téléphone. Chaque spécification redit les mêmes règles avec un risque d'écart."
+    question "Comment fixer une fois pour toutes les règles communes, de façon vérifiable, et les faire appliquer
+              à chaque application sans les réécrire ?"
+  }
+
+  persona "Utilisateur" {
+    role "Toute personne qui utilise une application de l'organisation, connectée ou non,
+          sur n'importe quel appareil"
+    goals {
+      "Utiliser l'application confortablement, quels que soient l'écran, le moment et ses capacités"
+    }
+    frustrations {
+      "Un affichage trop lumineux le soir ou illisible en plein jour"
+      "Des pages qui s'impriment avec leurs menus et leurs boutons"
+    }
+    context "Persona générique des politiques communes ; chaque application a ses propres personas"
+    weight primary
+  }
+
+  feature FEAT-901 "Modes d'affichage : clair, sombre, imprimable" {
+    summary "Choisir un affichage clair, sombre ou automatique, et, dans une application web, passer une page
+             en mode imprimable qui ne garde que son contenu"
+    persona "Utilisateur"
+    value-proposition "Lire confortablement de jour comme de nuit, et imprimer une page sans menus ni boutons"
+    priority should
+    status proposed
+    non-goals {
+      "Thèmes personnalisés (couleurs, polices au choix)"
+      "Export PDF mis en forme — le mode imprimable s'appuie sur l'impression de l'appareil"
+    }
+    stories {
+      US-901 "En tant qu'utilisateur, je veux choisir un affichage clair ou sombre,
+              afin de lire confortablement selon le moment et mon appareil." {
+        acceptance-criteria {
+          AC-901-01 "Je peux choisir le mode clair, sombre ou automatique sur chaque écran"
+          AC-901-02 "Par défaut, le mode est automatique : l'affichage suit le réglage de mon appareil"
+          AC-901-03 "Mon choix est conservé sur mon appareil, connecté ou non, dans le traceur de préférences d'affichage"
+          AC-901-04 "Le texte reste lisible dans les deux modes"
+        }
+      }
+      US-902 "En tant qu'utilisateur d'une application web, je veux un mode imprimable,
+              afin d'imprimer ou de lire une page sans menus ni boutons." {
+        acceptance-criteria {
+          AC-902-01 "Le mode imprimable n'affiche que le contenu de la page, sans éléments de navigation"
+          AC-902-02 "Il s'affiche en texte sombre sur fond clair, même si j'ai choisi le mode sombre"
+          AC-902-03 "Imprimer une page applique la mise en page imprimable, même sans avoir activé le mode"
+          AC-902-04 "Je peux quitter le mode imprimable d'un geste ; ce bouton n'est pas imprimé"
+        }
+      }
+    }
+  }
+
+  feature FEAT-902 "Compatibilité entre versions" {
+    summary "Changer de version sans interrompre les utilisateurs, sans perdre de données
+             et sans exécuter deux fois une même action"
+    persona "Utilisateur"
+    value-proposition "Ne pas subir les mises à jour : ce que je fais aboutit une fois, et une seule,
+                       même si l'application change de version pendant ce temps"
+    priority must
+    status proposed
+    non-goals {
+      "Rester compatible indéfiniment avec toutes les anciennes versions des clients"
+    }
+    stories {
+      US-903 "En tant qu'utilisateur, je veux que l'application reste utilisable pendant un changement de version,
+              afin de ne pas être interrompu." {
+        acceptance-criteria {
+          AC-903-01 "L'application reste utilisable pendant un déploiement"
+          AC-903-02 "Une page ou une application ouverte avant le déploiement continue de fonctionner, ou me demande de me mettre à jour sans perdre ma saisie"
+        }
+      }
+      US-904 "En tant qu'utilisateur, je veux retrouver toutes mes données après un changement de version,
+              afin de pouvoir me fier à l'application." {
+        acceptance-criteria {
+          AC-904-01 "L'arrêt ou le remplacement d'un serveur ne me fait perdre aucune donnée enregistrée"
+          AC-904-02 "Les données enregistrées par une ancienne version restent lisibles par la nouvelle"
+          AC-904-03 "Si la nouvelle version est retirée, les données enregistrées entre-temps sont conservées"
+        }
+      }
+      US-905 "En tant qu'utilisateur, je veux que chaque action soit exécutée une seule fois,
+              afin de ne pas en subir les effets en double." {
+        acceptance-criteria {
+          AC-905-01 "Renvoyer la même demande ne produit pas un second effet"
+          AC-905-02 "Une tâche automatique ne s'exécute pas en double lorsque deux versions fonctionnent en même temps"
+          AC-905-03 "Une action interrompue est menée à son terme ou annulée, jamais laissée à moitié faite"
+        }
+      }
+    }
+  }
+
+  feature FEAT-903 "Compte : connexion sans mot de passe" {
+    summary "Créer un compte et se connecter avec un lien envoyé par e-mail ou avec un fournisseur d'identité externe,
+             sans jamais créer de mot de passe"
+    persona "Utilisateur"
+    value-proposition "Retrouver ses données sur tous ses appareils,
+                       sans mot de passe à inventer ni à retenir"
+    priority must
+    status proposed
+    non-goals {
+      "Gérer des mots de passe (création, oubli, réinitialisation)"
+      "Partager un compte entre plusieurs personnes d'un même foyer"
+    }
+    stories {
+      US-906 "En tant qu'utilisateur, je veux me connecter avec un lien reçu par e-mail,
+              afin de ne pas avoir de mot de passe à créer ni à retenir." {
+        acceptance-criteria {
+          AC-906-01 "Je saisis mon adresse e-mail et je reçois un lien de connexion"
+          AC-906-02 "Le lien n'est utilisable qu'une fois et expire au bout de 15 minutes"
+          AC-906-03 "La première connexion confirmée depuis le lien crée mon compte et prouve que j'ai accès à cette boîte ;
+                     les suivants me connectent à ce même compte"
+          AC-906-04 "Aucun mot de passe ne m'est jamais demandé"
+          AC-906-05 "Si le lien a expiré, l'application me propose d'en recevoir un nouveau"
+          AC-906-06 "Le lien ouvre une page où je confirme ma connexion d'un appui ; l'ouvrir ne suffit pas à le consommer"
+        }
+      }
+      US-907 "En tant qu'utilisateur, je veux me connecter avec un compte que j'ai déjà (Google…),
+              afin de m'inscrire en un geste." {
+        acceptance-criteria {
+          AC-907-01 "Je peux créer mon compte ou me connecter avec ce fournisseur sans saisir mon adresse e-mail"
+          AC-907-02 "Si l'adresse vérifiée par ce fournisseur est celle d'un compte déjà créé par lien e-mail, je retrouve ce compte"
+          AC-907-03 "L'application ne demande à ce fournisseur que mon adresse e-mail et mon nom"
+          AC-907-04 "Le bouton m'indique qu'en l'utilisant j'accepte les conditions de ce fournisseur, avec un lien vers ces conditions"
+        }
+      }
+      US-908 "En tant qu'utilisateur, je veux rester connecté sur mon appareil,
+              afin de ne pas devoir me reconnecter à chaque visite." {
+        acceptance-criteria {
+          AC-908-01 "Je reste connecté sur un appareil pendant au moins 90 jours sans me reconnecter"
+          AC-908-02 "Je peux me déconnecter d'un appareil à tout moment"
+        }
+      }
+      US-909 "En tant qu'utilisateur, je veux supprimer mon compte,
+              afin que l'application ne garde plus mes données." {
+        acceptance-criteria {
+          AC-909-01 "Je peux demander la suppression de mon compte depuis l'application"
+          AC-909-02 "Mes données personnelles sont effacées dans un délai de 30 jours"
+        }
+      }
+    }
+  }
+
+  risk "Lien de connexion non reçu" {
+    statement "Le lien de connexion arrive en courrier indésirable ou trop tard, et l'utilisateur abandonne l'inscription"
+    likelihood medium
+    impact high
+    mitigation mitigate
+    owner "Responsable de l'application"
+    threatens "FEAT-903"
+  }
+
+  constraint "RGPD" {
+    statement "Les données personnelles des utilisateurs sont traitées conformément au RGPD : accès réservé à leur titulaire,
+               minimisation, durée limitée, droits d'accès, à la portabilité et à l'effacement"
+    source regulatory
+  }
+
+  constraint "Consentement aux e-mails facultatifs" {
+    statement "Tout e-mail qui n'est pas nécessaire au service demandé exige le consentement explicite de son destinataire,
+               qui peut le retirer aussi simplement qu'il l'a donné"
+    source regulatory
+  }
+
+  constraint "Pas de consentement aux cookies" {
+    statement "Aucune application ne demande de consentement aux cookies ni à aucun autre traceur ; elles n'utilisent
+               donc que des traceurs qui en sont dispensés. Un visiteur non connecté n'en reçoit aucun, hormis
+               un traceur de préférences d'affichage (langue, mode clair ou sombre) quand il choisit autre chose
+               que les réglages par défaut, et un traceur temporaire pendant qu'il se connecte ; un utilisateur connecté
+               reçoit en plus son traceur de session. Tout lien externe prévient qu'il quitte l'application, et tout
+               composant ou service tiers (connexion par un fournisseur d'identité, carte, avis clients, vidéo…)
+               n'est chargé qu'après un clic qui vaut acceptation de ses conditions et de ses traceurs"
+    source organizational
+  }
+
+  constraint "Tous types d'écrans" {
+    statement "Chaque application fonctionne sur tous les écrans où elle peut s'afficher : du petit téléphone
+               à la télévision, en portrait comme en paysage, au toucher, à la souris, au clavier ou à la télécommande,
+               avec un texte agrandi"
+    source organizational
+  }
+
+  constraint "Accessibilité" {
+    statement "Chaque application est perceptible et utilisable par tous, y compris avec un liseur d'écran, au clavier,
+               avec une vue, une audition, une motricité ou une attention réduites. Référence : WCAG 2.2, niveau AA"
+    source organizational
+  }
+
+  constraint "Sobriété numérique" {
+    statement "Chaque application est conçue avec l'empreinte technique la plus faible possible : pages légères,
+               HTML et CSS d'abord, JavaScript seulement là où il est nécessaire et chargé page par page,
+               pas de framework sans besoin avéré. Les exigences n'en fixent que les effets mesurables ;
+               les choix techniques relèvent de l'architecture"
+    source organizational
+  }
+
+  constraint "Indexabilité naturelle" {
+    statement "Les pages publiques d'une application web sont naturellement indexables par les moteurs de recherche,
+               sans dispositif spécifique : contenu lisible sans JavaScript, adresses stables et propres,
+               titres et descriptions ; les pages des utilisateurs connectés ne sont pas indexées"
+    source organizational
+  }
+
+  constraint "Sécurité" {
+    statement "Le serveur ne fait confiance à aucun client et contrôle tout lui-même : échanges chiffrés, accès vérifié
+               à chaque requête, entrées validées et converties selon un schéma, protection contre les injections,
+               limites de taille, de durée et de débit par source, par cible et au global, sur plusieurs fenêtres
+               de temps. Les clients appliquent en plus les protections de leur plateforme : jeton anti-falsification,
+               politique de sécurité du contenu, cookies protégés… pour le web ; certificats vérifiés et stockage sécurisé
+               pour les applications installées"
+    source organizational
+  }
+
+  constraint "Testabilité" {
+    statement "Chaque application se teste sans risque pour les utilisateurs réels : environnement de recette séparé,
+               données synthétiques, aucun envoi réel, services externes simulables, horloge et seuils réglables.
+               La stratégie de test relève des règles de développement"
+    source organizational
+  }
+
+  constraint "Livraison minimale" {
+    statement "On ne déploie que le strict nécessaire au fonctionnement en production : ni sources, ni fichiers de développement,
+               ni assets inutilisés, ni fonctions de test. Moins de surface d'attaque, moins de poids"
+    source organizational
+  }
+
+  constraint "Traçabilité et mesure" {
+    statement "Chaque application trace les événements de sécurité et les actions de ses utilisateurs connectés,
+               et mesure la fréquentation de ses pages et points d'entrée, dans les limites du RGPD : fréquentation anonyme,
+               traces réduites au nécessaire, durées limitées, accès restreint, aucun profilage"
+    source organizational
+  }
+
+  constraint "Exploitation" {
+    statement "Chaque application est disponible, sauvegardée, hébergée dans l'Union européenne pour ses données personnelles,
+               et n'utilise que des données dont la licence permet l'usage qu'elle en fait"
+    source organizational
+  }
+
+  constraint "Code sans historique" {
+    statement "Le code et ses commentaires décrivent ce qui est, pas ce qui a changé : l'historique appartient
+               à l'outil de gestion de versions"
+    source organizational
+  }
+
+  constraint "Informations légales" {
+    statement "Chaque application publie, accessibles depuis chaque page ou son menu et sans connexion, des mentions légales
+               (identification de l'éditeur, du directeur de la publication et de l'hébergeur, LCEN art. 6) et une politique
+               de confidentialité (RGPD art. 13, y compris la liste des traceurs utilisés et des services tiers qui reçoivent
+               des données), qui informe sans être un document à accepter ;
+               chaque page porte la mention « © <année en cours> <titulaire des droits> », l'année étant calculée à l'affichage"
+    source regulatory
+  }
+
+  constraint "Mise à jour à chaque déploiement" {
+    statement "Après chaque déploiement, chaque utilisateur utilise la nouvelle version sans rien faire (application web),
+               ou se la voit proposer (application installée, mobile ou de bureau) ; les adresses des pages
+               ne changent pas d'une version à l'autre"
+    source technical
+  }
+}

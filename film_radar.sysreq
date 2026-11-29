@@ -1,0 +1,467 @@
+// FilmRadar — Exigences système de la R1 « Radar minimal »
+// Dérivées de film_radar.prd : FEAT-001, FEAT-002, FEAT-003, contraintes et objectifs associés.
+// Contextes : Catalogue (CAT), Mes films (ENV), Radar (RAD), adoption des socles (NFR).
+// Exigences communes, adoptées par REQ-NFR-013, 015 et 016 : socle/socle_commun.sysreq, socle/socle_web.sysreq, socle/socle_compte.sysreq
+// et, si FilmRadar est distribué comme application installée, socle/socle_app_installee.sysreq.
+// Identifiants réservés, à ne pas attribuer : REQ-ENV-002, 004, 005, 006, 009, 011 à 013 ; REQ-RAD-003, 022 ;
+// REQ-NFR-001 à 012 ; préfixes CPT, EXP, AFF, TRC, SEC, TST, LEG, CMP, ACC, LIV, COD, IMP, SOB, DEP,
+// REF, SWB, WAC, INS, JRN, JRW (socle).
+
+// -----------------------------------------------------------------------------
+// Catalogue — retrouver un film
+// -----------------------------------------------------------------------------
+
+requirements "Recherche de film" scoped-to Catalogue {
+  prd-source "film_radar.prd"
+
+  REQ-CAT-001 "Recherche par titre français ou original" : event-driven
+    source "AC-001-01"
+    :: "L'utilisateur ne connaît souvent qu'un des deux titres"
+    "Quand un utilisateur lance une recherche sur un titre, FilmRadar doit afficher
+     les films dont le titre français ou le titre original correspond au texte saisi."
+    priority must
+
+  REQ-CAT-002 "Éléments d'identification d'un résultat" : ubiquitous
+    depends-on REQ-NFR-013
+    source "AC-001-02"
+    :: "Lever les ambiguïtés entre versions, remakes et homonymes avant de noter un film.
+        RÉSERVE à vérifier au fil de l'avancement : si les affiches sont chargées depuis la source du catalogue,
+        elles ne doivent déposer aucun traceur (socle/socle_commun.sysreq, REQ-TRC-001) ; sinon FilmRadar doit les servir lui-même.
+        Suivie par la question ouverte « Source du catalogue de films » du PRD"
+    "FilmRadar doit afficher pour chaque résultat de recherche l'affiche, l'année de sortie
+     et le réalisateur du film."
+    priority must
+
+  REQ-CAT-003 "Homonymes distincts" : ubiquitous
+    source "AC-001-03"
+    :: "Confondre un film et son remake fausse les alertes et la confiance"
+    "FilmRadar doit présenter deux films de même titre comme deux résultats distincts."
+    priority must
+
+  REQ-CAT-004 "Tolérance de saisie" : ubiquitous
+    source "Job: Garder la trace des films qui m'intéressent — Outcome: Minimiser le temps pour retrouver et noter un film"
+    :: "Noter un film doit prendre quelques secondes, même saisi approximativement sur un téléphone"
+    "FilmRadar doit trouver un film dont le titre ne diffère du texte saisi que par les accents,
+     la casse, la ponctuation ou les articles initiaux."
+    priority should
+
+  REQ-CAT-005 "Recherche sans résultat" : unwanted
+    source "US-001"
+    :: "Un écran vide laisse croire à une panne"
+    "Si une recherche ne trouve aucun film, alors FilmRadar doit indiquer qu'aucun film
+     ne correspond au texte saisi."
+    priority could
+
+  REQ-CAT-006 "Temps de réponse de la recherche" : event-driven
+    source "Job: Garder la trace des films qui m'intéressent — Outcome: Minimiser le temps pour retrouver et noter un film"
+    :: "Une recherche lente fait abandonner la saisie d'une envie"
+    "Quand un utilisateur lance une recherche, FilmRadar doit afficher les résultats
+     en moins de 2 secondes pour 95 % des recherches."
+    priority should
+
+  REQ-CAT-007 "Catalogue de films indisponible" : unwanted
+    depends-on REQ-CAT-001
+    source "Open question: Source du catalogue de films"
+    :: "Une panne du catalogue externe ne doit pas bloquer l'accès aux films déjà notés"
+    "Si le catalogue de films ne répond pas, alors FilmRadar doit fonctionner sur les derniers résultats
+    obtenus pour la même requête sinon indiquer que la recherche
+    est momentanément indisponible tout en laissant accessibles les listes de l'utilisateur."
+    priority should
+
+  REQ-CAT-008 "Ordre des résultats de recherche" : event-driven
+    depends-on REQ-CAT-001
+    source "AC-001-04"
+    :: "Le film cherché doit apparaître en tête ; à pertinence égale, le plus tôt regardable d'abord"
+    "Quand un utilisateur lance une recherche, FilmRadar doit trier les résultats d'abord par degré
+     de correspondance avec le texte saisi (titre identique, puis titre commençant par le texte,
+     puis correspondance partielle ou approchée), puis par date de prochaine diffusion connue
+     sur une chaîne couverte, les films sans diffusion connue en dernier, puis par ordre alphabétique du titre."
+    priority should
+
+  REQ-CAT-009 "Fiche publique d'un film" : ubiquitous
+    source "AC-019-01"
+    :: "Porte d'entrée depuis les moteurs de recherche et les liens partagés : c'est une page publique,
+        donc indexable (socle/socle_web.sysreq, REQ-REF) ; les mentions de l'utilisateur n'y apparaissent qu'une fois connecté"
+    "FilmRadar doit rendre la fiche de chaque film du catalogue consultable sans connexion."
+    priority must
+
+  REQ-CAT-010 "Marquage demandé sans connexion" : event-driven
+    depends-on REQ-CAT-009
+    source "AC-019-02"
+    :: "Transformer la visite en inscription au moment où l'intérêt est le plus fort ; les mentions restent
+        réservées aux comptes (socle/socle_compte.sysreq, REQ-CPT-001)"
+    "Quand un visiteur non connecté demande à marquer un film, FilmRadar doit lui proposer de se connecter
+     ou de créer un compte."
+    priority must
+
+  REQ-CAT-011 "Mention appliquée après la connexion" : event-driven
+    depends-on REQ-CAT-010
+    source "AC-019-03"
+    :: "Ne pas perdre l'utilisateur dans le détour par la connexion, y compris s'il ouvre le lien de connexion
+        sur un autre appareil"
+    "Quand un visiteur se connecte ou crée un compte à la suite d'une demande de marquage, FilmRadar doit poser
+     la mention demandée sur le film concerné."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Mes films — « j'aime », « envie de voir » et « vu »
+// -----------------------------------------------------------------------------
+
+requirements "Mes films" scoped-to MesFilms {
+  prd-source "film_radar.prd"
+
+  REQ-ENV-001 "Pose et retrait des mentions" : ubiquitous
+    source "AC-002-01, AC-003-01, AC-015-01, AC-023-01"
+    :: "Garder la trace de ses films, de façon réversible"
+    "FilmRadar doit permettre à un utilisateur de poser et de retirer sur tout film du catalogue
+     chacune des mentions « aimé », « je n'aime pas », « envie de voir » et « vu »."
+    priority must
+
+  REQ-ENV-003 "Contenu des listes" : ubiquitous
+    source "AC-002-02, AC-015-02, AC-023-02, US-003"
+    :: "Une liste par mention ; un double marquage (double tap, nouvelle tentative) ne duplique rien"
+    "FilmRadar doit afficher dans chaque liste d'un utilisateur (films aimés, films non aimés, envies, films vus)
+     exactement une fois chaque film qui porte la mention correspondante, et aucun autre."
+    priority must
+
+  REQ-ENV-007 "Mentions indépendantes" : ubiquitous
+    source "AC-003-02"
+    :: "Un film aimé ou vu peut être une envie de le revoir"
+    "FilmRadar doit permettre qu'un même film soit marqué envie de voir par un utilisateur
+     en même temps qu'aimé ou vu."
+    priority must
+
+  REQ-ENV-008 "Confirmation de mise sous radar" : event-driven
+    source "AC-003-03"
+    :: "L'utilisateur doit savoir, sans geste supplémentaire, que son envie est surveillée"
+    "Quand un utilisateur marque un film comme envie de voir, FilmRadar doit lui confirmer
+     que le film est sous radar."
+    priority must
+
+  REQ-ENV-010 "Effacement des listes" : event-driven
+    source "Constraint: RGPD"
+    :: "Les listes de films sont des données personnelles ;
+        précise REQ-CPT-003 de socle/socle_compte.sysreq"
+    "Quand la suppression du compte d'un utilisateur est décidée, FilmRadar doit effacer ses listes
+     de films aimés, de films non aimés, d'envies et de films vus dans un délai de 30 jours."
+    priority must
+
+  REQ-ENV-014 "Proposition de retrait de l'envie d'un film vu" : event-driven
+    depends-on REQ-ENV-001
+    source "AC-015-03"
+    :: "Sans cela, un film regardé reste sous radar et continue d'alerter ; le retrait n'est pas
+        automatique car l'utilisateur peut vouloir le revoir (REQ-ENV-007)"
+    "Quand un utilisateur marque comme vu un film qu'il a marqué comme envie de voir, FilmRadar doit
+     lui proposer, sans bloquer la suite de son action, de retirer la mention « envie de voir » de ce film."
+    priority should
+
+  REQ-ENV-015 "Un film aimé est un film vu" : event-driven
+    source "AC-015-04"
+    :: "On ne peut aimer qu'un film qu'on a vu ; évite un double marquage"
+    "Quand un utilisateur marque comme aimé un film qu'il n'a pas marqué comme vu, FilmRadar doit
+     aussi marquer ce film comme vu."
+    priority should
+
+  REQ-ENV-016 "Ordre des listes de films" : event-driven
+    depends-on REQ-ENV-003
+    source "AC-016-01"
+    :: "Mettre en tête ce qu'on peut regarder maintenant, selon l'offre au moment de l'ouverture"
+    "Quand un utilisateur ouvre une de ses listes de films, FilmRadar doit trier les films d'abord
+     par disponibilité à cet instant (diffusion en cours sur une chaîne couverte, puis diffusion
+     à venir connue, puis aucune diffusion connue), puis par date de prochaine diffusion connue,
+     puis par ordre alphabétique du titre."
+    priority should
+
+  REQ-ENV-017 "« Je n'aime pas » exclusif" : event-driven
+    depends-on REQ-ENV-001
+    source "AC-023-03"
+    :: "Mentions contradictoires : la dernière posée l'emporte. Retirer « envie de voir » sort aussi le film du radar
+        (REQ-RAD-001). « Je n'aime pas » ne suppose pas que le film a été vu, contrairement à « aimé » (REQ-ENV-015)"
+    "Quand un utilisateur pose sur un film une mention incompatible avec une mention déjà posée (« je n'aime pas »
+     d'une part, « aimé » ou « envie de voir » d'autre part), FilmRadar doit retirer la mention déjà posée."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Radar — surveiller les programmes et alerter
+// -----------------------------------------------------------------------------
+
+requirements "Radar de diffusion" scoped-to Radar {
+  prd-source "film_radar.prd"
+
+  REQ-RAD-001 "Radar égal envie de voir" : ubiquitous
+    source "AC-004-01"
+    :: "Toute envie est surveillée, et seulement les envies"
+    "FilmRadar doit considérer un film comme sous radar pour un utilisateur si et seulement si
+     cet utilisateur l'a marqué comme envie de voir."
+    priority must
+
+  REQ-RAD-002 "Envoi réservé aux films sous radar" : ubiquitous
+    depends-on REQ-RAD-001
+    source "AC-004-01"
+    :: "Un film retiré ne doit plus déranger l'utilisateur, y compris pour une alerte ou un rappel
+        déjà programmés avant le retrait de l'envie"
+    "FilmRadar doit n'envoyer une alerte ou un rappel sur un film à un utilisateur que si ce film
+     est sous radar pour cet utilisateur au moment de l'envoi."
+    priority must
+
+  REQ-RAD-004 "Chaînes couvertes en R1" : ubiquitous
+    source "Release: R1 — Radar minimal"
+    :: "Périmètre R1 : la TNT gratuite"
+    "FilmRadar doit surveiller les programmes de toutes les chaînes nationales gratuites de la TNT."
+    priority must
+
+  REQ-RAD-005 "Intégration des programmes" : ubiquitous
+    source "AC-005-01"
+    :: "Alerter dès qu'une diffusion est connue suppose de lire les programmes souvent"
+    "FilmRadar doit intégrer les programmes publiés par la source des programmes TV
+     au moins une fois toutes les 24 heures."
+    priority must
+
+  REQ-RAD-006 "Rattachement d'une diffusion à un film" : ubiquitous
+    source "Assumption: Programme rattachable à un film"
+    :: "Sans rattachement fiable, pas d'alerte juste"
+    "FilmRadar doit rattacher chaque diffusion de long métrage ou de téléfilm des chaînes couvertes
+     à un film du catalogue à partir de son titre, de son année et de son réalisateur."
+    priority must
+
+  REQ-RAD-007 "Diffusion non rattachable" : unwanted
+    depends-on REQ-RAD-006
+    conflicts-with REQ-RAD-012
+    source "Goal: Pertinence des alertes"
+    :: "Arbitrage : une alerte erronée coûte plus cher en confiance qu'une alerte manquée ;
+        la pertinence (< 2 % d'erreurs) prime, et l'écart à l'objectif de fiabilité est suivi par REQ-RAD-008"
+    "Si une diffusion ne peut pas être rattachée à un seul film avec certitude, alors FilmRadar
+     ne doit envoyer aucune alerte pour cette diffusion."
+    priority must
+
+  REQ-RAD-008 "Suivi des diffusions non rattachées" : unwanted
+    depends-on REQ-RAD-007
+    source "Goal: Fiabilité du radar"
+    :: "Corriger le rapprochement et mesurer les alertes manquées"
+    "Si une diffusion ne peut pas être rattachée à un seul film avec certitude, alors FilmRadar
+     doit l'enregistrer dans une liste de diffusions à vérifier."
+    priority should
+
+  REQ-RAD-009 "Alerte de diffusion" : complex
+    depends-on REQ-RAD-001, REQ-RAD-006
+    source "AC-005-01"
+    :: "Cœur du produit : prévenir dès qu'une envie devient regardable"
+    "Tant qu'un film est sous radar pour un utilisateur, quand une diffusion de ce film
+     sur une chaîne couverte apparaît dans les programmes intégrés, FilmRadar doit envoyer
+     une alerte à cet utilisateur."
+    priority must
+
+  REQ-RAD-010 "Délai d'envoi de l'alerte" : event-driven
+    depends-on REQ-RAD-009
+    source "Goal: Fiabilité du radar"
+    :: "Maximiser le délai entre l'alerte et la diffusion"
+    "Quand une diffusion d'un film sous radar est intégrée, FilmRadar doit envoyer l'alerte
+     correspondante dans l'heure qui suit l'intégration."
+    priority should
+
+  REQ-RAD-011 "Contenu de l'alerte" : ubiquitous
+    source "AC-005-02"
+    :: "L'utilisateur doit pouvoir s'organiser sans ouvrir l'application, puis retrouver le film d'un geste ;
+        le lien reste valable d'une version à l'autre (REQ-DEP-002 de socle/socle_web.sysreq)"
+    "FilmRadar doit indiquer dans chaque alerte le titre du film, la chaîne, la date et l'heure de début
+     de la diffusion, ainsi qu'un lien vers la fiche du film."
+    priority must
+
+  REQ-RAD-012 "Couverture des alertes" : ubiquitous
+    source "Goal: Fiabilité du radar"
+    :: "Objectif R1 : au moins 95 % des diffusions de films suivis donnent lieu à une alerte"
+    "FilmRadar doit envoyer une alerte pour au moins 95 % des diffusions, sur les chaînes couvertes,
+     des films sous radar, mesuré chaque mois."
+    priority should
+
+  REQ-RAD-013 "Rappel le jour de la diffusion" : event-driven
+    depends-on REQ-RAD-009, REQ-RAD-002
+    source "AC-005-03"
+    :: "Une alerte reçue plusieurs jours avant s'oublie ; les cas où le rappel n'est pas envoyé relèvent
+        de REQ-RAD-002 (envie retirée), REQ-RAD-021 (pas de consentement aux e-mails), REQ-RAD-025 et REQ-RAD-026 (annulation)"
+    "Quand arrive le jour d'une diffusion déjà alertée à un utilisateur, FilmRadar doit envoyer
+     un rappel à cet utilisateur au moins 2 heures avant le début de la diffusion."
+    priority must
+
+  REQ-RAD-014 "Une seule alerte par diffusion" : ubiquitous
+    source "AC-005-04"
+    :: "Les alertes répétées poussent à couper les notifications"
+    "FilmRadar doit envoyer au plus une alerte et un rappel par diffusion, par utilisateur et par canal,
+     hors avis de déprogrammation ou de déplacement."
+    priority must
+
+  REQ-RAD-015 "Diffusion déprogrammée" : unwanted
+    depends-on REQ-RAD-009
+    source "AC-005-05"
+    :: "Éviter qu'un utilisateur s'organise pour un film qui ne passera pas"
+    "Si une diffusion déjà alertée disparaît des programmes intégrés, alors FilmRadar
+     doit prévenir l'utilisateur de son annulation."
+    priority must
+
+  REQ-RAD-016 "Diffusion déplacée" : unwanted
+    depends-on REQ-RAD-009
+    source "AC-005-05"
+    :: "Éviter qu'un utilisateur rate un film dont l'horaire a changé"
+    "Si la chaîne, la date ou l'heure d'une diffusion déjà alertée change, alors FilmRadar
+     doit prévenir l'utilisateur en indiquant la nouvelle chaîne, la nouvelle date et la nouvelle heure."
+    priority must
+
+  REQ-RAD-017 "Diffusion déjà commencée" : unwanted
+    source "Goal: Pertinence des alertes"
+    :: "Une alerte pour un film déjà commencé est perçue comme du bruit"
+    "Si une diffusion d'un film sous radar est intégrée alors qu'elle a déjà commencé,
+     alors FilmRadar ne doit envoyer ni alerte ni rappel pour cette diffusion."
+    priority could
+
+  REQ-RAD-018 "Signalement d'une alerte erronée" : event-driven
+    source "Goal: Pertinence des alertes"
+    :: "Mesure de l'objectif : bouton « ce n'est pas le bon film »"
+    "Quand un utilisateur signale depuis une alerte qu'elle ne concerne pas le bon film,
+     FilmRadar doit enregistrer ce signalement avec la diffusion et le film concernés."
+    priority should
+
+  REQ-RAD-019 "Traçabilité des alertes" : ubiquitous
+    source "Goal: Fiabilité du radar"
+    :: "Audit mensuel : comparer les programmes publiés et les alertes envoyées"
+    "FilmRadar doit conserver pour chaque alerte et chaque rappel envoyés la diffusion concernée,
+     le canal et l'heure d'envoi."
+    priority should
+
+  REQ-RAD-020 "Source des programmes indisponible" : unwanted
+    source "Risk: Licence des programmes TV"
+    :: "Sans programmes, le radar est aveugle sans que les utilisateurs le sachent"
+    "Si les programmes TV n'ont pas pu être intégrés depuis plus de 24 heures, alors FilmRadar
+     doit alerter l'équipe d'exploitation."
+    priority should
+
+  REQ-RAD-021 "Alertes par e-mail facultatives" : ubiquitous
+    source "Constraint: Consentement aux notifications"
+    :: "Déclaration attendue par socle/socle_compte.sysreq : recueil, retrait, blocage sans consentement et lien
+        de désinscription y sont exigés (REQ-CPT-006, 019, 022 et 023). Les alertes affichées dans l'application
+        n'en dépendent pas"
+    "FilmRadar doit traiter comme un type d'e-mail facultatif ses alertes, rappels et avis de déprogrammation
+     ou de déplacement envoyés par e-mail."
+    priority must
+
+  REQ-RAD-023 "Effacement de l'historique d'alertes" : event-driven
+    source "Constraint: RGPD"
+    :: "L'historique des alertes révèle les goûts ; l'anonymisation irréversible le sort du champ du RGPD
+        et garde la mesure de couverture (REQ-RAD-012) ;
+        précise REQ-CPT-003 de socle/socle_compte.sysreq"
+    "Quand la suppression du compte d'un utilisateur est décidée, FilmRadar doit effacer, ou anonymiser
+     de façon irréversible, l'historique des alertes et rappels qui lui ont été envoyés dans un délai de 30 jours."
+    priority must
+
+  REQ-RAD-024 "Annulation des rappels proposée dans l'alerte" : ubiquitous
+    source "AC-005-06"
+    :: "Laisser l'utilisateur couper un rappel inutile sans couper le radar, plutôt qu'il coupe toutes les notifications"
+    "FilmRadar doit proposer dans chaque alerte deux actions : annuler le rappel de la diffusion
+     concernée, et arrêter tous les rappels à venir."
+    priority must
+
+  REQ-RAD-025 "Annulation du rappel d'une diffusion" : event-driven
+    depends-on REQ-RAD-024
+    source "AC-005-06"
+    :: "L'utilisateur a déjà prévu de regarder ou d'enregistrer, ou ne regardera pas cette diffusion"
+    "Quand un utilisateur demande depuis une alerte l'annulation du rappel de la diffusion concernée,
+     FilmRadar doit n'envoyer à cet utilisateur aucun rappel pour cette diffusion."
+    priority must
+
+  REQ-RAD-026 "Arrêt de tous les rappels" : state-driven
+    depends-on REQ-RAD-024
+    source "AC-005-06"
+    :: "Les alertes, les avis de déprogrammation et de déplacement continuent : seul le rappel du jour J est coupé"
+    "Tant qu'un utilisateur a demandé l'arrêt de tous les rappels et ne les a pas réactivés,
+     FilmRadar ne doit lui envoyer aucun rappel."
+    priority must
+
+  REQ-RAD-027 "Réactivation des rappels" : ubiquitous
+    depends-on REQ-RAD-026
+    source "AC-005-07"
+    :: "Un arrêt demandé d'un geste depuis une alerte ne doit pas être définitif"
+    "FilmRadar doit permettre à un utilisateur qui a arrêté tous les rappels de les réactiver
+     dans ses préférences."
+    priority should
+
+  REQ-RAD-028 "Annulation sans connexion" : ubiquitous
+    depends-on REQ-RAD-024
+    source "AC-005-08"
+    :: "Une alerte lue par e-mail sur un appareil non connecté doit rester actionnable d'un geste ;
+        l'action est limitée aux rappels du destinataire, toute autre action reste soumise à REQ-CPT-001 (socle/socle_compte.sysreq).
+        C'est un lien d'action envoyé par e-mail au sens de socle/socle_web.sysreq (REQ-SWB-003, REQ-SWB-009, REQ-SWB-015)"
+    "FilmRadar doit exécuter sans exiger de connexion les actions d'annulation proposées dans une alerte,
+     en limitant leur effet aux rappels de l'utilisateur à qui cette alerte a été envoyée."
+    priority must
+
+  REQ-RAD-029 "Canaux d'alerte" : ubiquitous
+    depends-on REQ-RAD-021
+    source "AC-005-09"
+    :: "Deux canaux, pas de notification push ; l'envoi par e-mail
+        reste soumis au consentement (REQ-RAD-021)"
+    "FilmRadar doit transmettre chaque alerte, rappel et avis de déprogrammation ou de déplacement
+     dans l'application et par e-mail."
+    priority must
+
+  REQ-RAD-030 "Alertes non lues dans l'application" : event-driven
+    depends-on REQ-RAD-029
+    source "AC-005-10"
+    :: "Sans notification push, l'ouverture de l'application est le seul moment où ce canal peut prévenir"
+    "Quand un utilisateur connecté ouvre FilmRadar, FilmRadar doit lui signaler ses alertes, rappels et avis non lus."
+    priority must
+
+  REQ-RAD-031 "Moment de la demande de consentement" : event-driven
+    depends-on REQ-RAD-021
+    source "AC-005-11"
+    :: "C'est le moment où l'alerte prend son sens ; l'e-mail est le seul canal qui prévient un utilisateur absent"
+    "Quand un utilisateur pose pour la première fois la mention « envie de voir », FilmRadar doit lui proposer
+     de recevoir les alertes par e-mail."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Adoption des socles — conformité et paramètres
+// -----------------------------------------------------------------------------
+
+requirements "Adoption des socles" scoped-to FilmRadarOrganisation {
+  prd-source "film_radar.prd"
+
+  REQ-NFR-013 "Conformité aux socles commun et web" : ubiquitous
+    source "Constraint: Politiques de l'organisation"
+    :: "Modes d'affichage (FEAT-901 de socle/organisation.prd), tous types d'écrans, accessibilité, traceurs, liens externes, services tiers, impression,
+        sobriété, déploiement, référencement, sécurité, testabilité, compatibilité entre versions, livraison minimale, journaux, mesure et exploitation sont communs aux applications de l'organisation : ils sont
+        spécifiés une fois dans les socles. FilmRadar est au moins une application web"
+    "FilmRadar doit satisfaire toutes les exigences de socle/socle_commun.sysreq et de socle/socle_web.sysreq."
+    priority must
+
+  REQ-NFR-014 "Pages principales" : ubiquitous
+    depends-on REQ-NFR-013
+    source "Constraint: Politiques de l'organisation"
+    :: "Paramètre attendu par le socle web (REQ-SOB-005) : les pages les plus visitées ; la page d'accueil,
+        la recherche et la fiche d'un film sont aussi les pages publiques à indexer (REQ-REF)"
+    "FilmRadar doit considérer comme pages principales au sens de socle/socle_web.sysreq la page d'accueil,
+     la recherche, la fiche d'un film et les listes de films."
+    priority should
+
+  REQ-NFR-015 "Conformité au socle des applications installées" : optional
+    source "Constraint: Politiques de l'organisation"
+    :: "Sans objet pour commencer : les alertes passent par l'application web et l'e-mail (question « Canal d'alerte »
+        résolue). Ce socle ne s'appliquera que si FilmRadar existe un jour en application mobile ou de bureau"
+    "Là où FilmRadar est distribué comme application installée, FilmRadar doit satisfaire toutes les exigences
+     de socle/socle_app_installee.sysreq."
+    priority should
+
+  REQ-NFR-016 "Conformité au socle des comptes" : ubiquitous
+    source "Constraint: Politiques de l'organisation"
+    :: "Connexion sans mot de passe, données personnelles et consentement aux e-mails (FEAT-903 de socle/organisation.prd)"
+    "FilmRadar doit satisfaire toutes les exigences de socle/socle_compte.sysreq."
+    priority must
+
+  REQ-NFR-017 "Fournisseur d'identité" : ubiquitous
+    depends-on REQ-NFR-016
+    source "Constraint: Politiques de l'organisation"
+    :: "Paramètre attendu par le socle des comptes (REQ-CPT-012) ; Apple : question « Connexion avec Apple » reportée"
+    "FilmRadar doit proposer Google comme seul fournisseur d'identité."
+    priority should
+}

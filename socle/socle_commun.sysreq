@@ -1,0 +1,956 @@
+// Socle commun — exigences système communes à toutes les applications, quelle que soit la technologie
+// (web, application mobile ou de bureau).
+// Réutilisable tel quel : « l'application » désigne l'application qui adopte ce socle.
+// Complété selon la technologie par socle_web.sysreq et socle_app_installee.sysreq.
+// Une application l'adopte par une exigence de conformité dans son propre .sysreq, qui précise aussi ses paramètres
+// et ses dérogations (README.md). Le socle ne cite aucune application.
+// Vocabulaire : « traceur » désigne toute donnée lue ou déposée sur l'appareil — un cookie sur le web,
+//               une donnée locale ou un identifiant d'appareil dans une application installée.
+// Contextes : Affichage (AFF), Traceurs et services tiers (TRC), Sécurité du serveur (SEC), Testabilité (TST),
+//             Informations légales (LEG), Compatibilité entre versions (CMP), Accessibilité (ACC),
+//             Livraison (LIV), Code (COD), Journaux et mesure (JRN), Exploitation (EXP).
+// Identifiants réservés, à ne pas attribuer : REQ-AFF-004 à 006.
+
+// -----------------------------------------------------------------------------
+// Affichage — modes clair et sombre, tous types d'écrans et de pointeurs
+// -----------------------------------------------------------------------------
+
+requirements "Affichage" scoped-to Affichage {
+  prd-source "organisation.prd"
+
+  REQ-AFF-001 "Choix du mode d'affichage" : ubiquitous
+    source "AC-901-01"
+    :: "Lire confortablement de jour comme de nuit ; « automatique » laisse décider l'appareil"
+    "L'application doit permettre à tout utilisateur, connecté ou non, de choisir sur chaque écran
+     entre les modes d'affichage clair, sombre et automatique."
+    priority should
+
+  REQ-AFF-002 "Mode automatique" : state-driven
+    source "AC-901-02"
+    :: "Mode par défaut : respecter le réglage déjà fait sur l'appareil, sans rien demander ni rien stocker"
+    "Tant que le mode d'affichage d'un utilisateur est automatique, l'application doit afficher le mode
+     clair ou sombre correspondant au réglage d'apparence de son appareil."
+    priority should
+
+  REQ-AFF-003 "Lisibilité des modes clair et sombre" : ubiquitous
+    source "AC-901-04"
+    :: "Accessibilité : un mode sombre mal contrasté est illisible (WCAG 2.2, critère 1.4.3, niveau AA)"
+    "L'application doit garantir dans les modes clair et sombre un rapport de contraste d'au moins 4,5:1
+     entre le texte courant et son fond."
+    priority should
+
+  REQ-AFF-007 "Toutes largeurs d'écran" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Du petit téléphone à l'écran de télévision, sans version séparée ; 320 pixels indépendants
+        de la densité (pixels CSS sur le web) est la largeur de référence de WCAG 2.2, critère 1.4.10"
+    "L'application doit rester entièrement utilisable, sans défilement horizontal, sur toute largeur
+     d'affichage à partir de 320 pixels indépendants de la densité."
+    priority must
+
+  REQ-AFF-008 "Portrait et paysage" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Téléphone tenu en main, tablette posée, écran fixé au mur : aucune orientation n'est imposée
+        (WCAG 2.2, critère 1.3.4)"
+    "L'application doit rester entièrement utilisable en orientation portrait comme en orientation paysage."
+    priority must
+
+  REQ-AFF-009 "Utilisation sans pointeur" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Clavier, lecteur d'écran, touches directionnelles d'une télécommande ou d'une manette :
+        pas de souris ni d'écran tactile (WCAG 2.2, critères 2.1.1 et 2.4.7)"
+    "L'application doit rendre toutes ses fonctions utilisables au clavier seul ou aux touches directionnelles,
+     en signalant visiblement l'élément actif."
+    priority must
+
+  REQ-AFF-010 "Pas de fonction réservée au survol" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Un écran tactile ou une télécommande ne savent pas « survoler » : ce qui n'apparaît qu'au survol
+        de la souris leur est inaccessible"
+    "L'application ne doit réserver aucune fonction ni aucune information au survol d'un élément par un pointeur."
+    priority must
+
+  REQ-AFF-011 "Taille des cibles" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Un doigt est moins précis qu'une souris (WCAG 2.2, critère 2.5.8, niveau AA)"
+    "L'application doit donner à chaque élément activable une zone d'au moins 24 × 24 pixels
+     indépendants de la densité."
+    priority should
+
+  REQ-AFF-012 "Agrandissement du texte" : ubiquitous
+    source "Constraint: Tous types d'écrans"
+    :: "Vue faible, écran lu de loin (télévision) : le réglage de taille du texte de l'appareil
+        doit être respecté (WCAG 2.2, critère 1.4.4)"
+    "L'application doit rester entièrement utilisable, sans perte de contenu ni de fonction, avec un texte
+     agrandi jusqu'à 200 % par les réglages de l'appareil ou du navigateur."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Traceurs et services tiers — aucune demande de consentement
+// -----------------------------------------------------------------------------
+
+requirements "Traceurs et services tiers" scoped-to Traceurs {
+  prd-source "organisation.prd"
+
+  REQ-TRC-001 "Traceurs autorisés" : ubiquitous
+    source "Constraint: Pas de consentement aux cookies"
+    :: "N'utiliser que des traceurs dispensés de consentement (art. 82 loi Informatique et Libertés,
+        lignes directrices CNIL du 17 septembre 2020) : personnalisation de l'interface choisie par l'utilisateur
+        et authentification. Un visiteur non connecté n'a donc au plus que le traceur de préférences d'affichage,
+        et le traceur temporaire de connexion pendant qu'il se connecte (sécurité du retour depuis un fournisseur d'identité externe, par exemple).
+        S'applique aussi à la mesure d'audience, qui doit se faire sans traceur, et exclut tout identifiant publicitaire"
+    "L'application ne doit déposer ni lire sur l'appareil d'un utilisateur aucun traceur, à l'exception
+     du traceur de préférences d'affichage, du traceur temporaire de connexion (REQ-TRC-008), du traceur
+     de session d'un utilisateur connecté et des traceurs d'un composant ou service tiers activé
+     par un clic de l'utilisateur (REQ-TRC-007)."
+    priority must
+
+  REQ-TRC-002 "Mémorisation des préférences d'affichage" : event-driven
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Retrouver sa langue et son mode d'une visite à l'autre, connecté ou non"
+    "Quand un utilisateur choisit une langue ou un mode d'affichage autre que ceux par défaut, l'application
+     doit enregistrer ce choix dans le traceur de préférences d'affichage."
+    priority should
+
+  REQ-TRC-003 "Pas de traceur pour les préférences par défaut" : state-driven
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Le traceur n'est toléré que s'il sert : revenir aux réglages par défaut (langue par défaut, mode automatique)
+        le fait disparaître"
+    "Tant que la langue et le mode d'affichage d'un utilisateur sont ceux par défaut, l'application
+     ne doit conserver aucun traceur de préférences d'affichage sur son appareil."
+    priority must
+
+  REQ-TRC-004 "Contenu du traceur de préférences" : ubiquitous
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Condition de la dispense CNIL : le traceur sert l'interface et ne permet de reconnaître personne"
+    "L'application doit limiter le contenu du traceur de préférences d'affichage à la langue et au mode
+     choisis, sans aucun identifiant d'utilisateur ou d'appareil."
+    priority must
+
+  REQ-TRC-005 "Aucune demande de consentement aux traceurs" : ubiquitous
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Politique tenue partout : ni bandeau cookies sur le web, ni demande d'autorisation de suivi
+        dans une application mobile ; ce n'est possible que si REQ-TRC-001 est respectée"
+    "L'application ne doit afficher aucune demande globale de consentement aux traceurs."
+    priority must
+
+  REQ-TRC-006 "Avertissement des liens externes" : ubiquitous
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Hors de l'application, d'autres règles de traceurs et d'autres conditions s'appliquent :
+        l'utilisateur doit le savoir avant de cliquer"
+    "L'application doit indiquer sur chaque lien menant vers un autre site ou une autre application
+     que ce lien quitte l'application."
+    priority must
+
+  REQ-TRC-007 "Composants et services tiers activés au clic" : ubiquitous
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Connexion par un fournisseur d'identité (Google, Apple…), carte, avis clients (Trustpilot…), vidéo, bouton social :
+        l'utilisateur doit savoir qu'il passe sous les conditions d'un tiers. Le clic, fait en connaissance
+        de cause, vaut acceptation pour cet affichage seulement, car le mémoriser exigerait un traceur de plus"
+    "L'application doit afficher à la place de tout composant ou service tiers un emplacement qui nomme
+     le fournisseur, indique que cliquer vaut acceptation de ses conditions d'utilisation et de ses traceurs
+     avec un lien vers ces conditions, et ne charge rien de ce fournisseur avant ce clic."
+    priority must
+
+  REQ-TRC-008 "Durée du traceur temporaire de connexion" : ubiquitous
+    depends-on REQ-TRC-001
+    source "Constraint: Pas de consentement aux cookies"
+    :: "Toléré seulement le temps d'une connexion en cours (lien envoyé par e-mail, retour depuis un fournisseur d'identité externe) ;
+        le traceur de session prend le relais une fois l'utilisateur connecté"
+    "L'application doit supprimer le traceur temporaire de connexion dès la fin de la connexion en cours,
+     et au plus tard 10 minutes après l'avoir déposé."
+    priority must
+}
+
+
+// -----------------------------------------------------------------------------
+// Sécurité du serveur — tout contrôle se fait côté serveur, quel que soit le client
+// -----------------------------------------------------------------------------
+// Le serveur ne fait confiance à aucun client (navigateur, application installée, script) : les contrôles
+// faits dans l'interface ne servent que le confort et sont toujours refaits ici. Protections propres
+// aux navigateurs : socle_web.sysreq (REQ-SWB) ; aux applications installées : socle_app_installee.sysreq.
+// Valeurs chiffrées : valeurs de départ, à ajuster selon la charge réelle.
+
+requirements "Sécurité du serveur" scoped-to SecuriteServeur {
+  prd-source "organisation.prd"
+
+  REQ-SEC-001 "Échanges chiffrés" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Sécurité des données personnelles (RGPD, art. 32), y compris entre les serveurs de l'application"
+    "L'application doit chiffrer avec TLS 1.2 ou plus récent tous les échanges entre ses clients et ses serveurs
+     et entre ses propres serveurs."
+    priority must
+
+  REQ-SEC-002 "Refus des connexions non chiffrées" : unwanted
+    depends-on REQ-SEC-001
+    source "Constraint: Sécurité"
+    :: "Aucune donnée ne doit transiter en clair, même par erreur de configuration d'un client ;
+        la redirection des pages web vers HTTPS relève de REQ-SWB-001"
+    "Si un client tente d'appeler une interface de programmation de l'application sans chiffrement,
+     alors l'application doit refuser la requête sans la traiter."
+    priority must
+
+  REQ-SEC-003 "Contrôle d'accès à chaque requête" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Un client peut être modifié ou imité : masquer un bouton ne protège rien"
+    "L'application doit vérifier côté serveur, à chaque requête qui lit ou modifie une donnée non publique,
+     que l'utilisateur est authentifié et autorisé à accéder à cette donnée précise."
+    priority must
+
+  REQ-SEC-004 "Validation et coercition des entrées" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Chaque point d'entrée déclare un schéma (types, formats, bornes, longueurs, nombre d'éléments) ;
+        la coercition ne convertit que sans perte (« 42 » en 42, jamais « 42abc ») ; un champ non prévu
+        est refusé, ce qui empêche de modifier un champ protégé en l'ajoutant à la requête"
+    "L'application doit, avant tout traitement, valider chaque donnée reçue contre le schéma de son point d'entrée,
+     la convertir sans perte vers le type attendu, et rejeter la requête si une donnée est non conforme
+     ou non prévue par ce schéma."
+    priority must
+
+  REQ-SEC-005 "Protection contre les injections" : ubiquitous
+    depends-on REQ-SEC-004
+    source "Constraint: Sécurité"
+    :: "Injection SQL, NoSQL, de commande système, de chemin de fichier, d'en-tête ou de modèle :
+        une donnée reçue n'est jamais interprétée, même si elle a passé la validation"
+    "L'application doit traiter toute donnée reçue comme une valeur, sans jamais l'interpréter comme une partie
+     d'une requête de base de données, d'une commande système, d'un chemin de fichier, d'un en-tête ou d'un modèle."
+    priority must
+
+  REQ-SEC-006 "Limites de taille" : unwanted
+    source "Constraint: Sécurité"
+    :: "Empêcher l'épuisement de la mémoire ou du disque. Valeurs par défaut : corps 1 Mo, en-têtes 16 Ko,
+        champ texte 10 000 caractères ; un point d'entrée peut déclarer des limites plus basses, ou plus hautes
+        pour un envoi de fichier"
+    "Si une requête dépasse l'une des tailles maximales de son point d'entrée (corps, en-têtes, champ, fichier
+     ou nombre d'éléments d'une liste), alors l'application doit la rejeter sans la traiter."
+    priority must
+
+  REQ-SEC-007 "Limites de débit par source" : unwanted
+    source "Constraint: Sécurité"
+    :: "Freiner les robots, la force brute et la saturation. Une source est identifiée à trois niveaux, chacun
+        avec ses seuils, et la requête est refusée dès qu'un niveau dépasse sa limite : le compte si l'utilisateur
+        est connecté ; l'adresse IPv4 ou le préfixe IPv6 /64 (un abonné dispose du préfixe entier), avec des seuils
+        généreux car une adresse peut être partagée (réseau mobile, entreprise) ; l'empreinte de l'appelant
+        (adresse, navigateur et sa version, langue, empreinte de la connexion chiffrée), plus stricte, qui distingue
+        les utilisateurs derrière une même adresse. Valeurs par défaut pour l'empreinte : 20 par seconde, 300 par minute,
+        3 000 par heure, 20 000 par jour ; pour l'adresse, cinq fois plus. Les points d'entrée sensibles (connexion,
+        envoi d'e-mail, recherche) déclarent des limites plus basses dans le .sysreq de l'application.
+        Le ralentissement et la preuve de calcul précèdent le refus (REQ-SEC-017, REQ-SEC-018)"
+    "Si une même source, identifiée par son compte, son adresse ou son empreinte, dépasse le nombre de requêtes
+     autorisé à ce niveau sur l'une des fenêtres de temps de son point d'entrée (seconde, minute, heure, jour),
+     alors l'application doit refuser ses requêtes suivantes vers ce point d'entrée jusqu'à la fin de cette fenêtre,
+     en indiquant quand réessayer."
+    priority must
+
+  REQ-SEC-008 "Durée maximale de traitement" : unwanted
+    source "Constraint: Sécurité"
+    :: "Une requête lente, volontairement ou non, ne doit pas bloquer le service ; valeur par défaut 30 secondes"
+    "Si le traitement d'une requête dépasse la durée maximale de son point d'entrée, alors l'application
+     doit l'interrompre et répondre par une erreur."
+    priority should
+
+  REQ-SEC-009 "Nouvelle session à la connexion" : event-driven
+    source "Constraint: Sécurité"
+    :: "Empêcher qu'un identifiant de session connu d'un attaquant avant la connexion devienne valable après"
+    "Quand un utilisateur se connecte, l'application doit lui attribuer un nouvel identifiant de session."
+    priority must
+
+  REQ-SEC-010 "Invalidation de la session côté serveur" : event-driven
+    source "Constraint: Sécurité"
+    :: "Effacer le traceur sur l'appareil ne suffit pas : une copie volée de l'identifiant doit devenir inutile"
+    "Quand une session se termine (déconnexion, expiration ou suppression du compte), l'application doit rendre
+     son identifiant inutilisable côté serveur."
+    priority must
+
+  REQ-SEC-011 "Erreurs sans détail interne" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Une trace d'exécution, une requête ou un numéro de version renseignent un attaquant ;
+        le détail va dans les journaux (REQ-SEC-013)"
+    "L'application ne doit révéler dans ses réponses d'erreur aucun détail interne (trace d'exécution,
+     requête, chemin, version de logiciel)."
+    priority must
+
+  REQ-SEC-012 "Aucun secret exposé" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Clés d'API, mots de passe de base de données, clés de signature : un secret dans le code source,
+        une page web ou une application distribuée est public"
+    "L'application ne doit placer aucun secret dans son code source, dans ce qu'elle envoie à un client
+     ni dans une application distribuée."
+    priority must
+
+  REQ-SEC-013 "Journal des événements de sécurité" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Détecter une attaque et en comprendre le déroulé : réponses 401, 403, 429, jeton anti-falsification ou lien
+        invalide, entrée non conforme, tentative d'injection. Vaut pour les pages comme pour les API.
+        Fondement RGPD : sécurité du traitement (art. 32) et intérêt légitime. Contenu, durée et accès : REQ-JRN"
+    "L'application doit journaliser chaque échec d'authentification, refus d'accès, jeton invalide, requête rejetée
+     et dépassement de limite, avec la date, la source, le point d'entrée, la raison et, si l'utilisateur
+     est connecté, son identifiant interne."
+    priority must
+
+  REQ-SEC-014 "Pas de dépendance vulnérable" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "La plupart des failles exploitées viennent de bibliothèques connues et non mises à jour"
+    "L'application ne doit être déployée avec aucune dépendance présentant une vulnérabilité publiée
+     de gravité critique ou haute."
+    priority should
+
+  REQ-SEC-015 "Limites par cible" : unwanted
+    depends-on REQ-SEC-007
+    source "Constraint: Sécurité"
+    :: "Une attaque distribuée vient de milliers d'adresses mais vise le même compte : seule une limite
+        par cible l'arrête. Valeur par défaut pour les points d'entrée d'authentification : 10 tentatives
+        par heure et par cible. Le refus ne touche que les nouvelles tentatives : les sessions déjà ouvertes
+        de la personne visée continuent de fonctionner"
+    "Si les tentatives visant un même identifiant (compte, adresse e-mail), toutes sources confondues, dépassent
+     la limite de leur point d'entrée sur une fenêtre de temps, alors l'application doit refuser les nouvelles
+     tentatives visant cet identifiant jusqu'à la fin de cette fenêtre."
+    priority must
+
+  REQ-SEC-016 "Limite globale par point d'entrée" : unwanted
+    source "Constraint: Sécurité"
+    :: "Dernier rempart quand une attaque est trop dispersée pour les limites par source et par cible ;
+        chaque point d'entrée déclare sa capacité"
+    "Si le nombre total de requêtes reçues par un point d'entrée dépasse sa capacité déclarée, alors l'application
+     doit refuser les requêtes excédentaires en indiquant quand réessayer."
+    priority should
+
+  REQ-SEC-017 "Ralentissement avant le refus" : unwanted
+    depends-on REQ-SEC-007
+    source "Constraint: Sécurité"
+    :: "Freine un robot sans bloquer net un utilisateur légitime un peu rapide"
+    "Si une source dépasse 80 % de l'une de ses limites sur une fenêtre de temps, alors l'application doit retarder
+     ses réponses d'un délai qui croît avec ses requêtes jusqu'à la fin de cette fenêtre."
+    priority should
+
+  REQ-SEC-018 "Preuve de calcul avant le refus" : unwanted
+    depends-on REQ-SEC-007
+    source "Constraint: Sécurité"
+    :: "Rend coûteux un envoi massif sans gêner un humain. Générée et vérifiée par l'application : un captcha tiers
+        (reCAPTCHA…) déposerait des traceurs (REQ-TRC-001) et n'est pas accessible à tous (REQ-AFF-009).
+        Un client sans JavaScript ne peut pas calculer : il est ralenti, jamais bloqué avant sa limite (REQ-SEC-007)"
+    "Si une source non connectée dépasse 90 % de l'une de ses limites sur une fenêtre de temps, alors l'application
+     doit subordonner le traitement de chacune de ses requêtes suivantes à une preuve de calcul qu'elle génère
+     et vérifie elle-même ou, si le client ne peut pas la calculer, à un délai supplémentaire."
+    priority should
+
+  REQ-SEC-019 "Données de limitation réservées à la sécurité" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Condition de la dispense CNIL (traceurs limitant les accès robotisés) et du RGPD : l'adresse IP et l'empreinte
+        sont des données personnelles ; on conserve des compteurs associés à une empreinte chiffrée, pas les valeurs
+        en clair, et jamais pour la mesure d'audience ou le suivi des utilisateurs"
+    "L'application doit n'utiliser les adresses, empreintes et compteurs servant aux limites de débit
+     que pour ces limites, et les effacer au plus tard 24 heures après la fin de la fenêtre la plus longue,
+     hors événements inscrits au journal de sécurité (REQ-SEC-013)."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Testabilité — ce que l'application doit offrir pour être vérifiée
+// -----------------------------------------------------------------------------
+// Ce bloc ne contient pas les tests eux-mêmes : chaque exigence est écrite pour être testable, et les tests
+// la référencent par son identifiant. La stratégie de test (niveaux, outils, couverture, seuils bloquants
+// avant déploiement) relève des règles de développement ; les données de test, de scénarios .synth.
+
+requirements "Testabilité" scoped-to Testabilite {
+  prd-source "organisation.prd"
+
+  REQ-TST-001 "Environnement de recette séparé" : ubiquitous
+    source "Constraint: Testabilité"
+    :: "Tester sans risque pour les utilisateurs réels ni pour les données de production"
+    "L'application doit disposer d'un environnement de recette qui ne partage avec la production
+     ni données, ni secrets, ni comptes."
+    priority must
+
+  REQ-TST-002 "Pas de données personnelles réelles en recette" : ubiquitous
+    depends-on REQ-TST-001
+    source "Constraint: Testabilité"
+    :: "RGPD : copier la production en recette multiplie les accès aux données personnelles"
+    "L'application doit n'utiliser en recette que des données synthétiques ou anonymisées de façon irréversible."
+    priority must
+
+  REQ-TST-003 "Aucun envoi réel depuis la recette" : state-driven
+    depends-on REQ-TST-001
+    source "Constraint: Testabilité"
+    :: "Un test ne doit jamais envoyer d'e-mail ou de notification à une vraie personne"
+    "Tant qu'elle fonctionne en recette, l'application ne doit envoyer aucun e-mail ni aucune notification
+     à un destinataire absent de la liste des destinataires de test."
+    priority must
+
+  REQ-TST-004 "Services externes simulables" : ubiquitous
+    depends-on REQ-TST-001
+    source "Constraint: Testabilité"
+    :: "Tester les cas de panne et les cas rares (source de données indisponible, réponse inattendue) sans dépendre
+        des fournisseurs : sources de données, envoi d'e-mails ou de notifications, fournisseurs d'identité, paiement…"
+    "L'application doit permettre de remplacer en recette chacun des services externes qu'elle appelle
+     par un service simulé, sans modifier son code."
+    priority should
+
+  REQ-TST-005 "Horloge réglable en recette" : ubiquitous
+    depends-on REQ-TST-001
+    source "Constraint: Testabilité"
+    :: "Beaucoup d'exigences dépendent du temps (expiration d'un lien ou d'un traceur, délai d'effacement, échéance,
+        inactivité prolongée, fenêtres de débit) : sans horloge réglable, elles ne se testent pas en un temps raisonnable"
+    "L'application doit permettre de fixer et d'avancer en recette la date et l'heure qu'elle prend pour référence."
+    priority should
+
+  REQ-TST-006 "Valeurs chiffrées réglables" : ubiquitous
+    source "Constraint: Testabilité"
+    :: "Les seuils sont des valeurs de départ (limites, tailles, durées, budgets) : il faut pouvoir les abaisser
+        pour un test et les ajuster après mesure sans nouveau développement"
+    "L'application doit permettre de régler par configuration, sans modifier son code, chacune des valeurs chiffrées
+     de ses exigences."
+    priority should
+
+  REQ-TST-007 "État de santé" : ubiquitous
+    source "Constraint: Testabilité"
+    :: "Vérifier après chaque déploiement, et en continu, que l'application et ses dépendances répondent"
+    "L'application doit exposer un point de contrôle, sans donnée personnelle, qui indique si elle et chacune
+     de ses dépendances fonctionnent."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Informations légales — ce que toute application publie
+// -----------------------------------------------------------------------------
+// Les valeurs (identité de l'éditeur, hébergeur…) sont du contenu propre à chaque application, pas des exigences.
+
+requirements "Informations légales" scoped-to InformationsLegales {
+  prd-source "organisation.prd"
+
+  REQ-LEG-001 "Accès aux informations légales" : ubiquitous
+    source "Constraint: Informations légales"
+    :: "Obligation légale (LCEN, art. 6) ; sur le web, un lien en pied de page, consultable sans JavaScript
+        ni connexion ; dans une application installée, une entrée de menu"
+    "L'application doit donner accès, depuis chacune de ses pages ou depuis son menu principal, et sans connexion,
+     à ses mentions légales et à sa politique de confidentialité."
+    priority must
+
+  REQ-LEG-002 "Contenu des mentions légales" : ubiquitous
+    depends-on REQ-LEG-001
+    source "Constraint: Informations légales"
+    :: "LCEN, art. 6 : identification de l'éditeur (personne morale), du directeur de la publication et de l'hébergeur"
+    "L'application doit indiquer dans ses mentions légales la dénomination, la forme juridique, le capital social,
+     l'adresse du siège, le numéro d'immatriculation, le numéro de TVA intracommunautaire, l'adresse e-mail
+     et le numéro de téléphone de son éditeur, le nom de son directeur de la publication, ainsi que la dénomination,
+     l'adresse et le numéro de téléphone de son hébergeur."
+    priority must
+
+  REQ-LEG-003 "Contenu de la politique de confidentialité" : ubiquitous
+    depends-on REQ-LEG-001
+    source "Constraint: Informations légales"
+    :: "RGPD, art. 13 : informer la personne au moment où ses données sont collectées"
+    "L'application doit indiquer dans sa politique de confidentialité le responsable du traitement et son contact,
+     chaque finalité avec sa base légale, les données traitées, leurs destinataires, leur durée de conservation,
+     les éventuels transferts hors de l'Union européenne, les droits des personnes (accès, rectification,
+     effacement, limitation, opposition, portabilité) avec le moyen de les exercer, le droit d'introduire
+     une réclamation auprès de la CNIL, et la date de sa dernière mise à jour."
+    priority must
+
+  REQ-LEG-004 "Liste des traceurs utilisés" : ubiquitous
+    depends-on REQ-LEG-003, REQ-TRC-001
+    source "Constraint: Informations légales"
+    :: "Même dispensés de consentement, les traceurs doivent être portés à la connaissance des utilisateurs
+        (lignes directrices CNIL) ; c'est aussi l'occasion d'affirmer la politique sans bandeau"
+    "L'application doit lister dans sa politique de confidentialité chacun des traceurs qu'elle utilise,
+     avec sa finalité et sa durée de conservation."
+    priority must
+
+  REQ-LEG-005 "Services tiers déclarés" : ubiquitous
+    depends-on REQ-LEG-003
+    source "Constraint: Informations légales"
+    :: "Hébergeur, envoi d'e-mails, vidéos, dépôt de code, fournisseur d'identité… : l'utilisateur doit savoir
+        qui d'autre reçoit ses données, et dans quel pays (un transfert hors de l'Union européenne doit être
+        signalé avec sa garantie, RGPD art. 13 et 44 à 49)"
+    "L'application doit lister dans sa politique de confidentialité chacun des services tiers qui reçoivent
+     des données de ses utilisateurs, avec l'usage qui en est fait, le pays où elles sont traitées et un lien
+     vers la politique de confidentialité de ce service."
+    priority must
+
+  REQ-LEG-006 "Information sans acceptation" : ubiquitous
+    depends-on REQ-LEG-003
+    source "Constraint: Informations légales"
+    :: "La politique de confidentialité informe, elle ne se signe pas : « en visitant ce site vous acceptez… »
+        n'est pas un consentement valable (RGPD, art. 4 et 7), et un traitement fondé sur le consentement
+        exige un accord propre à ce traitement"
+    "L'application ne doit présenter sa politique de confidentialité ni comme un document à accepter,
+     ni comme une condition d'utilisation de ses services."
+    priority should
+
+  REQ-LEG-007 "Information des changements" : event-driven
+    depends-on REQ-LEG-003
+    source "Constraint: Informations légales"
+    :: "Un utilisateur inscrit doit savoir que le traitement de ses données a changé, sans aller relire la page"
+    "Quand la politique de confidentialité change sur une finalité, une donnée traitée, un destinataire
+     ou une durée de conservation, l'application doit en informer chaque utilisateur inscrit à sa prochaine
+     connexion ou par e-mail."
+    priority should
+
+  REQ-LEG-008 "Mention de droit d'auteur" : ubiquitous
+    source "Constraint: Informations légales"
+    :: "Rappeler la propriété du contenu (non obligatoire en France, mais d'usage). L'année est calculée au moment
+        de l'affichage, jamais écrite en dur : côté serveur sur le web (une page doit marcher sans JavaScript,
+        REQ-SOB-001 de socle_web.sysreq), et une page gardée en cache ne doit pas montrer l'année précédente.
+        Se teste avec l'horloge réglable (REQ-TST-005)"
+    "L'application doit afficher sur chacune de ses pages, ou dans son écran « À propos », la mention
+     « © <année en cours> <titulaire des droits> », où l'année en cours est celle de la date d'affichage."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Compatibilité entre versions — changer de version sans interruption, perte ni doublon
+// -----------------------------------------------------------------------------
+// Les moyens (migrations en plusieurs étapes, clés d'idempotence, verrous, files de messages) relèvent
+// de l'architecture (.arch) ; ce bloc fixe le résultat attendu.
+
+requirements "Compatibilité entre versions" scoped-to CompatibiliteVersions {
+  prd-source "organisation.prd"
+
+  REQ-CMP-001 "État conservé en base de données" : ubiquitous
+    source "AC-904-01"
+    :: "Un serveur doit pouvoir être arrêté ou remplacé à tout moment ; sa mémoire et son disque local
+        ne contiennent que ce qui peut être reconstruit (cache). Se teste en arrêtant brutalement un serveur"
+    "L'application doit conserver dans sa base de données tout état du serveur qui ne peut pas être reconstruit."
+    priority must
+
+  REQ-CMP-002 "Déploiement sans interruption" : state-driven
+    source "AC-903-01"
+    :: "Un déploiement ne doit pas se voir"
+    "Tant qu'un déploiement est en cours, l'application doit continuer à traiter les requêtes de ses utilisateurs."
+    priority must
+
+  REQ-CMP-003 "Deux versions sur la même base" : state-driven
+    depends-on REQ-CMP-001, REQ-CMP-002
+    source "AC-903-01"
+    :: "Pendant un déploiement, l'ancienne et la nouvelle version lisent et écrivent les mêmes données :
+        chaque évolution du format de la base doit convenir aux deux"
+    "Tant que deux versions successives du serveur fonctionnent en même temps, l'application doit permettre
+     à chacune de lire et de modifier les données écrites par l'autre sans erreur ni perte."
+    priority must
+
+  REQ-CMP-004 "Lecture des anciens formats" : ubiquitous
+    source "AC-904-02"
+    :: "Des données écrites bien avant la version précédente peuvent ne pas encore avoir été converties"
+    "L'application doit lire correctement toute donnée présente dans sa base, quelle que soit la version
+     qui l'a écrite."
+    priority must
+
+  REQ-CMP-005 "Retour à la version précédente" : event-driven
+    depends-on REQ-CMP-003
+    source "AC-904-03"
+    :: "Retirer une version défectueuse ne doit pas obliger à restaurer une sauvegarde"
+    "Quand la version en service est remplacée par la version précédente, l'application doit conserver
+     toutes les données enregistrées entre-temps."
+    priority must
+
+  REQ-CMP-006 "Client d'une version antérieure" : unwanted
+    source "AC-903-02"
+    :: "Onglet resté ouvert ou application installée pas encore mise à jour"
+    "Si un client d'une version antérieure envoie une requête que le serveur ne peut plus traiter, alors l'application
+     doit demander à l'utilisateur de se mettre à jour en conservant sa saisie en cours."
+    priority should
+
+  REQ-CMP-007 "Demande exécutée une seule fois" : unwanted
+    source "AC-905-01"
+    :: "Double appui, nouvel essai après une coupure réseau, reprise automatique. Une demande répétée est
+        reconnue comme telle ; deux demandes distinctes au même contenu restent deux demandes"
+    "Si une même demande de modification est reçue plusieurs fois, alors l'application doit ne l'exécuter
+     qu'une seule fois et renvoyer à chaque fois le résultat de cette exécution."
+    priority must
+
+  REQ-CMP-008 "Tâche automatique sans doublon" : state-driven
+    source "AC-905-02"
+    :: "Tâches planifiées, messages et envois, avec plusieurs serveurs ou deux versions. Pour un effet externe
+        (e-mail, paiement), une panne entre l'envoi et son enregistrement laisse un doute : l'architecture doit
+        prévoir comment le lever auprès du service externe"
+    "Tant que plusieurs serveurs ou plusieurs versions fonctionnent en même temps, l'application doit produire
+     une seule fois les effets de chaque tâche automatique."
+    priority must
+
+  REQ-CMP-009 "Action interrompue" : unwanted
+    source "AC-905-03"
+    :: "Un arrêt de serveur au milieu d'une action ne doit pas laisser des données incohérentes"
+    "Si une action est interrompue avant sa fin, alors l'application doit la mener à son terme ou en annuler
+     tous les effets sur ses données."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Accessibilité — perceptible et utilisable par tous
+// -----------------------------------------------------------------------------
+// Référence : WCAG 2.2. Contraste du texte, largeurs, clavier, cibles et agrandissement : REQ-AFF-003 et 007 à 012.
+// Spécificités : socle_web.sysreq (REQ-WAC) et socle_app_installee.sysreq (REQ-INS-006 à 008).
+
+
+requirements "Accessibilité" scoped-to Accessibilite {
+  prd-source "organisation.prd"
+
+  REQ-ACC-001 "Niveau d'accessibilité" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "Référence commune ; le RGAA français s'appuie sur WCAG. Les exigences dérivées précisent les points
+        les plus sensibles, un audit vérifie l'ensemble"
+    "L'application doit satisfaire tous les critères de niveaux A et AA de WCAG 2.2 qui s'appliquent à elle."
+    priority must
+    decomposed-into {
+      REQ-AFF-003
+      REQ-AFF-007
+      REQ-AFF-008
+      REQ-AFF-009
+      REQ-AFF-010
+      REQ-AFF-011
+      REQ-AFF-012
+      REQ-ACC-002
+      REQ-ACC-003
+      REQ-ACC-004
+      REQ-ACC-005
+      REQ-ACC-006
+      REQ-ACC-007
+      REQ-ACC-008
+      REQ-ACC-009
+      REQ-ACC-010
+      REQ-ACC-011
+      REQ-ACC-012
+      REQ-ACC-013
+      REQ-ACC-014
+      REQ-ACC-015
+      REQ-ACC-016
+      REQ-ACC-017
+    }
+
+  REQ-ACC-002 "Contraste des éléments non textuels" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.4.11 ; complète REQ-AFF-003, qui porte sur le texte"
+    "L'application doit garantir un rapport de contraste d'au moins 3:1 entre les éléments graphiques utiles
+     (icônes, bords de champs, indicateur de l'élément actif) et ce qui les entoure."
+    priority must
+
+  REQ-ACC-003 "Pas d'information par la couleur seule" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.4.1 ; daltonisme, impression en noir et blanc"
+    "L'application ne doit transmettre aucune information par la couleur seule."
+    priority must
+
+  REQ-ACC-004 "Alternative textuelle" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.1.1 ; un liseur d'écran lit l'alternative de l'image utile et ignore l'image décorative"
+    "L'application doit fournir une alternative textuelle à chaque image ou icône porteuse d'information
+     et faire ignorer les autres par les liseurs d'écran."
+    priority must
+
+  REQ-ACC-005 "Nom, rôle et état des éléments" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 4.1.2 ; un liseur d'écran doit annoncer « bouton, envie, activé » et pas seulement « bouton »"
+    "L'application doit exposer aux technologies d'assistance le nom, le rôle et l'état de chaque élément interactif."
+    priority must
+
+  REQ-ACC-006 "Annonce des changements" : event-driven
+    source "Constraint: Accessibilité"
+    :: "WCAG 4.1.3 ; confirmation, erreur ou mise à jour d'une liste, invisibles à qui ne voit pas l'écran"
+    "Quand un message d'état apparaît sans changement d'écran, l'application doit l'annoncer aux technologies
+     d'assistance sans déplacer l'élément actif."
+    priority must
+
+  REQ-ACC-007 "Ordre de lecture et de parcours" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.3.2 et 2.4.3"
+    "L'application doit présenter son contenu aux technologies d'assistance et au clavier dans un ordre
+     qui en préserve le sens."
+    priority must
+
+  REQ-ACC-008 "Structure exposée" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.3.1 ; permet de se déplacer de titre en titre ou de zone en zone"
+    "L'application doit exposer aux technologies d'assistance les titres, listes, tableaux et zones
+     de chacun de ses écrans."
+    priority must
+
+  REQ-ACC-009 "Étiquette des champs" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 3.3.2 ; un texte qui disparaît à la saisie ne suffit pas"
+    "L'application doit associer à chaque champ de saisie une étiquette visible en permanence."
+    priority must
+
+  REQ-ACC-010 "Erreurs de saisie" : unwanted
+    source "Constraint: Accessibilité"
+    :: "WCAG 3.3.1 et 3.3.3"
+    "Si une saisie est refusée, alors l'application doit indiquer par un texte le champ concerné, la raison
+     et, si elle est connue, la correction attendue."
+    priority must
+
+  REQ-ACC-011 "Langue déclarée" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 3.1.1 et 3.1.2 ; un liseur d'écran choisit sa prononciation d'après la langue"
+    "L'application doit déclarer la langue de chaque écran et celle de chaque passage écrit dans une autre langue."
+    priority must
+
+  REQ-ACC-012 "Pas de clignotement dangereux" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 2.3.1 ; risque de crise d'épilepsie"
+    "L'application ne doit afficher aucun contenu qui clignote plus de trois fois par seconde."
+    priority must
+
+  REQ-ACC-013 "Espacement du texte" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.4.12 ; utile aux personnes dyslexiques. Interligne 1,5, paragraphes 2, lettres 0,12 et mots 0,16 fois
+        la taille du texte. Ne vaut que là où l'utilisateur peut régler ces espacements"
+    "L'application doit rester utilisable sans perte de contenu quand l'utilisateur augmente les espacements
+     du texte jusqu'aux valeurs de WCAG 1.4.12."
+    priority must
+
+  REQ-ACC-014 "Gestes simples" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 2.5.1 et 2.5.7 ; tremblements, commande par contacteur"
+    "L'application doit offrir, pour toute fonction qui utilise un glisser ou un geste à plusieurs doigts,
+     une solution par simple appui."
+    priority must
+
+  REQ-ACC-015 "Authentification accessible" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "WCAG 3.3.8 ; une preuve calculée automatiquement par l'appareil (REQ-SEC-018) n'est pas un test"
+    "L'application ne doit exiger pour se connecter aucune épreuve de mémoire, de transcription ou d'énigme
+     sans solution de remplacement."
+    priority must
+
+  REQ-ACC-016 "Temps limité" : unwanted
+    source "Constraint: Accessibilité"
+    :: "WCAG 2.2.1 ; hors limites de sécurité indispensables, comme l'expiration d'un lien de connexion"
+    "Si une action de l'utilisateur est limitée dans le temps, alors l'application doit lui permettre
+     de prolonger ce délai avant son expiration."
+    priority must
+
+  REQ-ACC-017 "Médias" : optional
+    source "Constraint: Accessibilité"
+    :: "WCAG 1.2.2 et 1.2.5 ; les médias des services tiers relèvent de leur fournisseur"
+    "Là où l'application diffuse ses propres vidéos, l'application doit fournir des sous-titres
+     et une audiodescription."
+    priority must
+
+  REQ-ACC-018 "Animations réduites" : state-driven
+    source "Constraint: Accessibilité"
+    :: "Vertiges, troubles de l'attention ; va au-delà du niveau AA (WCAG 2.3.3, AAA)"
+    "Tant que l'appareil demande de réduire les animations, l'application ne doit afficher aucune animation
+     de mouvement non essentielle."
+    priority should
+
+  REQ-ACC-019 "Mise en forme lisible" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "Lignes longues et texte justifié gênent la lecture ; va au-delà du niveau AA (WCAG 1.4.8, AAA)"
+    "L'application doit afficher ses textes longs non justifiés, sur 80 caractères par ligne au plus
+     et avec un interligne d'au moins 1,5."
+    priority should
+
+  REQ-ACC-020 "E-mails accessibles" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "L'e-mail est parfois le seul contact avec l'utilisateur"
+    "L'application doit envoyer chacun de ses e-mails avec une version en texte brut qui contient toutes
+     ses informations et tous ses liens."
+    priority should
+
+  REQ-ACC-021 "Déclaration d'accessibilité" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "Dire ce qui ne marche pas encore et offrir un recours ; obligatoire pour certains organismes seulement"
+    "L'application doit publier une déclaration d'accessibilité, accessible sans connexion, qui indique
+     son niveau de conformité, ses défauts connus et un moyen de les signaler."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Livraison — ne déployer que le strict nécessaire
+// -----------------------------------------------------------------------------
+// Vaut pour tout ce qui est livré : serveur, pages et assets web, application installée. Se vérifie en inspectant
+// le contenu livré avant chaque déploiement. Les moyens (compilation, image minimale) relèvent de l'architecture.
+
+requirements "Livraison" scoped-to Livraison {
+  prd-source "organisation.prd"
+
+  REQ-LIV-001 "Pas de sources ni de fichiers de développement" : ubiquitous
+    source "Constraint: Livraison minimale"
+    :: "Sources d'origine, correspondances vers les sources (source maps), tests, jeux de données, documentation interne,
+        historique de versions. Un fichier interprété tel quel en production (page, script) n'est pas visé"
+    "L'application ne doit inclure dans ce qui est déployé aucun fichier source ou de développement
+     qui n'est pas nécessaire à son exécution."
+    priority must
+
+  REQ-LIV-002 "Pas d'asset inutilisé" : ubiquitous
+    source "Constraint: Livraison minimale"
+    :: "Images, polices, styles, scripts, traductions. Complète REQ-SOB-004 de socle_web.sysreq, qui porte
+        sur ce qu'une page charge et non sur ce qui est déployé. Les assets de la version précédente peuvent rester
+        le temps d'un déploiement (REQ-CMP-002)"
+    "L'application ne doit inclure dans ce qui est déployé aucun asset qu'aucune de ses fonctions n'utilise."
+    priority must
+
+  REQ-LIV-003 "Pas de dépendance de développement" : ubiquitous
+    source "Constraint: Livraison minimale"
+    :: "Outils de compilation et de test, bibliothèques non utilisées à l'exécution : autant de failles
+        possibles en moins (REQ-SEC-014)"
+    "L'application ne doit inclure dans ce qui est déployé aucune dépendance ni aucun outil
+     qui n'est pas nécessaire à son exécution."
+    priority must
+
+  REQ-LIV-004 "Pas de fonction de test en production" : ubiquitous
+    source "Constraint: Livraison minimale"
+    :: "Horloge réglable (REQ-TST-005), services simulés (REQ-TST-004), comptes de test, pages de débogage"
+    "L'application ne doit offrir en production aucune fonction, aucun compte ni aucun accès réservé
+     au développement ou à la recette."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Code — ce que le code source ne contient pas
+// -----------------------------------------------------------------------------
+
+requirements "Code" scoped-to Code {
+  prd-source "organisation.prd"
+
+  REQ-COD-001 "Code sans historique des modifications" : ubiquitous
+    source "Constraint: Code sans historique"
+    :: "Exemples visés : « ajouté le… », « avant, on… », « remplace l'ancienne fonction », journal en tête de fichier,
+        code mis en commentaire, noms comme « nouveauCalcul » ou « calculV2 ». Ne sont pas visés : le numéro de version
+        d'une interface ou d'un format que l'application doit encore accepter (REQ-CMP-003, REQ-CMP-004),
+        ni les scripts de migration de la base. Vaut aussi pour les modèles (.prd, .sysreq, .domain, .arch)"
+    "L'application ne doit contenir, dans son code source et dans ses commentaires, aucun élément qui décrit
+     l'historique de ses modifications."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Journaux et mesure — tracer la sécurité et les actions, mesurer la fréquentation
+// -----------------------------------------------------------------------------
+// Trois traces distinctes : journal de sécurité (REQ-SEC-013), journal des actions (REQ-JRN-001),
+// compteurs anonymes (REQ-JRN-002). Spécificités web : socle_web.sysreq (REQ-JRW).
+
+requirements "Journaux et mesure" scoped-to JournauxMesure {
+  prd-source "organisation.prd"
+
+  REQ-JRN-001 "Journal des actions des utilisateurs connectés" : event-driven
+    source "Constraint: Traçabilité et mesure"
+    :: "Comprendre un incident, répondre à une contestation. Réduit au nécessaire : la nature de l'action (par exemple
+        « connexion », « modification des préférences »), pas son contenu. Fondement RGPD : intérêt légitime,
+        à confirmer par une mise en balance écrite"
+    "Quand un utilisateur connecté se connecte, se déconnecte ou modifie des données, l'application doit journaliser
+     la date, la nature et le résultat de l'action, avec son identifiant interne."
+    priority must
+
+  REQ-JRN-002 "Fréquentation anonyme" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Savoir ce que chaque page ou API attire, et où elle échoue. Compteurs tenus côté serveur, sans traceur
+        (REQ-TRC-001) ni adresse : on compte des consultations, pas des visiteurs uniques"
+    "L'application doit compter par jour, pour chaque page et chaque point d'entrée, les consultations,
+     les réponses par code et les temps de réponse, sans aucune donnée qui permette de reconnaître une personne."
+    priority must
+
+  REQ-JRN-003 "Consultations non rattachées aux personnes" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Le traceur de session n'est dispensé de consentement que pour l'authentification : s'en servir pour suivre
+        la navigation exigerait un consentement, donc un bandeau (REQ-TRC-005)"
+    "L'application ne doit rattacher à un utilisateur ni à un appareil les pages et contenus qu'il consulte,
+     hors événements de sécurité (REQ-SEC-013)."
+    priority must
+
+  REQ-JRN-004 "Contenu exclu des journaux" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Un journal qui fuit ne doit ouvrir aucun compte ni révéler de vie privée ; les adresses de page
+        peuvent contenir un jeton (REQ-SWB-009 de socle_web.sysreq)"
+    "L'application ne doit inscrire dans ses journaux ni secret, ni jeton, ni adresse e-mail, ni texte saisi,
+     ni contenu de requête ou de réponse."
+    priority must
+
+  REQ-JRN-005 "Durée de conservation des journaux" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "La CNIL recommande de 6 mois à 1 an pour les journaux de sécurité. Les compteurs anonymes ne sont pas concernés.
+        Vaut aussi pour les journaux de l'hébergeur"
+    "L'application doit effacer les entrées du journal des actions après 6 mois et celles du journal de sécurité
+     après 12 mois."
+    priority must
+
+  REQ-JRN-006 "Usage limité des journaux" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Principe de finalité (RGPD, art. 5) : sécurité, diagnostic, réponse à une contestation"
+    "L'application ne doit utiliser ses journaux ni pour du profilage, ni pour de la publicité, ni pour
+     des recommandations."
+    priority must
+
+  REQ-JRN-007 "Accès aux journaux" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Les journaux contiennent des données personnelles"
+    "L'application doit réserver la lecture de ses journaux aux personnes habilitées et tracer chacun de ces accès."
+    priority must
+
+  REQ-JRN-008 "Journaux infalsifiables" : ubiquitous
+    source "Constraint: Traçabilité et mesure"
+    :: "Un attaquant cherche à effacer ses traces"
+    "L'application ne doit permettre à aucun de ses utilisateurs ni de ses traitements de modifier ou supprimer
+     une entrée de journal avant la fin de sa durée de conservation, hors REQ-JRN-010."
+    priority must
+
+  REQ-JRN-009 "Droit d'accès à ses traces" : event-driven
+    source "Constraint: Traçabilité et mesure"
+    :: "RGPD, art. 15"
+    "Quand un utilisateur demande l'accès à ses données, l'application doit lui fournir dans un délai de 30 jours
+     les entrées de journaux qui le concernent, sans révéler de données d'autres personnes."
+    priority must
+
+  REQ-JRN-010 "Journaux et suppression du compte" : event-driven
+    source "Constraint: Traçabilité et mesure"
+    :: "RGPD, art. 17 ; le journal de sécurité est gardé jusqu'à son terme, car supprimer son compte ne doit pas
+        permettre d'effacer les traces d'une attaque. L'identifiant interne n'y est plus relié à aucune identité"
+    "Quand la suppression d'un compte est décidée, l'application doit, dans un délai de 30 jours, effacer ou anonymiser
+     de façon irréversible les entrées de ce compte dans le journal des actions."
+    priority must
+
+  REQ-JRN-011 "Alerte de sécurité" : unwanted
+    depends-on REQ-SEC-013
+    source "Constraint: Traçabilité et mesure"
+    :: "Un journal que personne ne lit ne protège pas ; seuil réglable (REQ-TST-006)"
+    "Si le nombre d'événements de sécurité d'un même type dépasse son seuil sur une fenêtre de temps, alors l'application
+     doit alerter l'équipe d'exploitation."
+    priority must
+
+  REQ-JRN-012 "Consultation de la mesure" : ubiquitous
+    depends-on REQ-JRN-002, REQ-SEC-013
+    source "Constraint: Traçabilité et mesure"
+    :: "Savoir ce que draine chaque page et où se concentrent les refus"
+    "L'application doit permettre à l'équipe d'exploitation de consulter, par page et par point d'entrée,
+     la fréquentation et les événements de sécurité."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Exploitation — hébergement, disponibilité, sauvegarde, licences
+// -----------------------------------------------------------------------------
+// Valeurs chiffrées : valeurs par défaut, qu'une application peut durcir dans son propre .sysreq.
+
+requirements "Exploitation" scoped-to Exploitation {
+  prd-source "organisation.prd"
+
+  REQ-EXP-001 "Hébergement dans l'Union européenne" : ubiquitous
+    source "Constraint: RGPD"
+    :: "Éviter les transferts hors UE et leurs garanties contractuelles"
+    "L'application doit héberger les données personnelles de ses utilisateurs dans l'Union européenne."
+    priority should
+
+  REQ-EXP-002 "Licence des données" : ubiquitous
+    source "Constraint: Exploitation"
+    :: "Une source sans licence adaptée peut être coupée du jour au lendemain"
+    "L'application doit n'utiliser que des sources de données dont la licence autorise l'usage qu'elle en fait,
+     y compris commercial."
+    priority must
+
+  REQ-EXP-003 "Disponibilité" : ubiquitous
+    source "Constraint: Exploitation"
+    :: "Un service indisponible fait perdre la confiance ; cible modeste, à revoir selon l'usage réel"
+    "L'application doit être disponible pour ses utilisateurs au moins 99,5 % du temps, mesuré chaque mois."
+    priority should
+
+  REQ-EXP-004 "Sauvegarde" : ubiquitous
+    source "Constraint: Exploitation"
+    :: "Perdre ses données, c'est perdre toute la valeur accumulée par l'utilisateur"
+    "L'application doit pouvoir restaurer les données et les consentements de ses utilisateurs avec une perte
+     d'au plus 24 heures de modifications."
+    priority should
+}

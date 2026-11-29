@@ -1,5 +1,9 @@
-// FilmRadar — PRD v0.2 (2026-11-14 ; premier jet le 2026-11-09)
+// FilmRadar — PRD
 // Dépôt : film_radar. Nom produit choisi pour fonctionner en français et en anglais.
+// Politiques et fonctionnalités communes : socle/organisation.prd.
+// Horizons des objectifs : comptés à partir du lancement de la R1 (T1 2027) — court terme = le trimestre
+// qui suit ce lancement, moyen terme = l'année qui suit, long terme = au-delà.
+// Identifiants réservés, à ne pas attribuer : FEAT-013, FEAT-014, US-011 à 014, US-017, US-018, AC-004-02 à 04 ; 900 et suivants (socle).
 
 product "FilmRadar" {
 
@@ -33,14 +37,14 @@ product "FilmRadar" {
 
   scope {
     "Inclus : chaînes de télévision linéaires reçues en France (TNT en priorité)"
-    "Inclus : films de long métrage (pas les séries ni les émissions)"
+    "Inclus : films de long métrage et téléfilms (pas les séries ni les émissions)"
     "Exclu des R1 et R2 : replay, streaming, vidéo à la demande"
     "Inclus à partir de la R3 : plateformes de streaming, plateformes gratuites, VOD payante"
   }
 
   non-goals {
     "Diffuser ou héberger des films — FilmRadar prévient, il ne diffuse pas"
-    "Remplacer un guide TV complet — on ne montre que ce qui concerne vos films"
+    "Remplacer un guide TV complet — on ne montre que des films : les vôtres et, à partir de la R1.5, ceux à venir sur vos chaînes"
     "Devenir un réseau social de critiques (notes, avis publics, fil d'actualité) — SensCritique et Letterboxd le font déjà"
   }
 
@@ -249,6 +253,148 @@ product "FilmRadar" {
     }
   }
 
+  job "Garder la trace des films qui m'intéressent — spectateur de passage" {
+    persona "Spectateur de passage"
+    statement "Quand on me conseille un film que j'aimerais voir un jour,
+               je veux le noter sur le moment, en un geste,
+               pour ne pas avoir oublié son titre le jour où l'occasion se présentera."
+    type functional
+    importance critical
+    satisfaction underserved
+    related-to "Ne pas regretter d'avoir payé un film gratuit"
+    desired-outcomes {
+      "Minimiser le nombre d'étapes pour noter un film entendu en passant" {
+        importance high
+        current-satisfaction low
+      }
+      "Minimiser le risque d'avoir oublié le titre quand le film devient regardable" {
+        importance high
+        current-satisfaction low
+      }
+    }
+  }
+
+  job "Ne pas rater la diffusion d'un film attendu — spectateur de passage" {
+    persona "Spectateur de passage"
+    statement "Quand un film que j'ai noté un jour passe enfin à la télé,
+               je veux en être prévenu sans avoir rien à surveiller,
+               pour le voir sans y avoir pensé entre-temps."
+    type functional
+    importance important
+    satisfaction unserved
+    related-to "Garder la trace des films qui m'intéressent — spectateur de passage"
+    desired-outcomes {
+      "Minimiser l'effort pour être prévenu (aucune consultation de l'application entre deux alertes)" {
+        importance high
+        current-satisfaction low
+      }
+      "Minimiser le nombre de notifications reçues pour des films qui ne m'intéressent plus" {
+        importance medium
+        current-satisfaction medium
+      }
+    }
+  }
+
+  job "Savoir où regarder un film" {
+    persona "Spectateur 100 % streaming"
+    statement "Quand j'ai envie de voir un film précis,
+               je veux savoir immédiatement sur quelle plateforme il est disponible et à quel prix,
+               pour le lancer sans fouiller chaque application une par une."
+    type functional
+    importance critical
+    satisfaction underserved
+    desired-outcomes {
+      "Minimiser le temps pour savoir où un film est disponible" {
+        importance high
+        current-satisfaction medium
+      }
+      "Minimiser le risque de ne pas voir une offre disponible sur une de mes plateformes" {
+        importance high
+        current-satisfaction medium
+      }
+    }
+  }
+
+  job "Être prévenu quand un film arrive sur mes plateformes" {
+    persona "Spectateur 100 % streaming"
+    statement "Quand un film que je veux voir n'est disponible sur aucune de mes plateformes,
+               je veux être prévenu dès qu'il y arrive,
+               pour ne pas avoir à vérifier régulièrement les catalogues."
+    type functional
+    importance important
+    satisfaction underserved
+    related-to "Savoir où regarder un film"
+    desired-outcomes {
+      "Minimiser le délai entre l'arrivée d'un film sur une de mes plateformes et le moment où je le sais" {
+        importance high
+        current-satisfaction low
+      }
+      "Minimiser le temps passé à vérifier les catalogues des plateformes" {
+        importance medium
+        current-satisfaction low
+      }
+    }
+  }
+
+  job "Ne pas payer un film déjà inclus dans mes abonnements" {
+    persona "Spectateur 100 % streaming"
+    statement "Quand je m'apprête à louer ou acheter un film,
+               je veux savoir s'il est déjà inclus dans un de mes abonnements ou gratuit ailleurs,
+               pour ne pas payer deux fois."
+    type emotional
+    importance important
+    satisfaction underserved
+    related-to "Savoir où regarder un film"
+    desired-outcomes {
+      "Minimiser le risque de payer un film déjà accessible sans frais supplémentaires" {
+        importance high
+        current-satisfaction low
+      }
+    }
+  }
+
+  job "Faire découvrir un film à mes proches" {
+    persona "Cinéphile du petit écran"
+    statement "Quand un film me fait penser à un proche,
+               je veux le lui conseiller sans qu'il ait à retenir le titre,
+               pour partager ce que j'aime et avoir une chance qu'il le voie."
+    type social
+    importance important
+    satisfaction underserved
+    related-to "Garder la trace des films qui m'intéressent"
+    desired-outcomes {
+      "Minimiser le temps pour conseiller un film à un proche" {
+        importance high
+        current-satisfaction medium
+      }
+      "Maximiser la part des films conseillés que le proche garde en mémoire" {
+        importance high
+        current-satisfaction low
+      }
+    }
+  }
+
+  job "Repérer les films à venir à la télé" {
+    persona "Cinéphile du petit écran"
+    statement "Quand je me demande quels films passent prochainement à la télé,
+               je veux les parcourir sans éplucher toute la grille,
+               pour repérer ceux qui me tentent avant leur diffusion."
+    type functional
+    importance important
+    satisfaction underserved
+    related-to "Ne pas rater la diffusion d'un film attendu"
+    desired-outcomes {
+      "Minimiser le temps pour repérer les films intéressants dans les programmes à venir" {
+        importance high
+        current-satisfaction low
+      }
+      "Minimiser le nombre de programmes sans intérêt à parcourir (émissions, rediffusions, chaînes jamais regardées)" {
+        importance high
+        current-satisfaction low
+      }
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Objectifs
   // ---------------------------------------------------------------------------
@@ -301,7 +447,7 @@ product "FilmRadar" {
     statement "FilmRadar devient un point de départ pour regarder un film : une part significative
                des films choisis par les utilisateurs mène à un clic vers la plateforme de streaming
                ou de VOD où le regarder. Condition préalable à toute monétisation."
-    horizon mid-term
+    horizon long-term
     owner "Anthony (porteur du produit)"
     metric {
       indicator "Nombre mensuel de redirections vers une plateforme de streaming ou de VOD"
@@ -372,7 +518,7 @@ product "FilmRadar" {
     value-proposition "Noter un film en quelques secondes sans se tromper de version ou de remake"
     priority must
     status proposed
-    addresses "Garder la trace des films qui m'intéressent"
+    addresses "Garder la trace des films qui m'intéressent", "Garder la trace des films qui m'intéressent — spectateur de passage"
     advances "Pertinence des alertes"
     non-goals {
       "Afficher des critiques ou des notes publiques"
@@ -384,58 +530,15 @@ product "FilmRadar" {
           AC-001-01 "La recherche trouve un film par son titre français comme par son titre original"
           AC-001-02 "Chaque résultat affiche l'affiche, l'année de sortie et le réalisateur"
           AC-001-03 "Deux films de même titre (remake, homonyme) apparaissent comme deux résultats distincts"
+          AC-001-04 "Les résultats les plus proches du texte saisi viennent en premier ; à égalité, le film diffusé le plus tôt, puis l'ordre alphabétique"
         }
       }
-    }
-  }
-
-  feature FEAT-013 "Compte : connexion sans mot de passe" {
-    summary "Créer un compte et se connecter avec un lien envoyé par e-mail ou avec son compte Google,
-             sans jamais créer de mot de passe"
-    persona "Cinéphile du petit écran"
-    value-proposition "Retrouver ses envies sur tous ses appareils et recevoir ses alertes,
-                       sans mot de passe à inventer ni à retenir"
-    priority must
-    status proposed
-    addresses "Garder la trace des films qui m'intéressent", "Ne pas rater la diffusion d'un film attendu"
-    advances "Adoption et rétention"
-    non-goals {
-      "Gérer des mots de passe (création, oubli, réinitialisation)"
-      "Proposer d'autres fournisseurs d'identité que Google en R1 (Apple, Facebook…)"
-      "Partager un compte entre plusieurs personnes d'un même foyer"
-    }
-    stories {
-      US-011 "En tant que cinéphile du petit écran, je veux me connecter avec un lien reçu par e-mail,
-              afin de ne pas avoir de mot de passe à créer ni à retenir." {
+      US-019 "En tant que spectateur de passage, je veux consulter la fiche d'un film sans créer de compte,
+              afin de découvrir FilmRadar depuis un moteur de recherche ou un lien partagé." {
         acceptance-criteria {
-          AC-011-01 "Je saisis mon adresse e-mail et je reçois un lien de connexion"
-          AC-011-02 "Le lien n'est utilisable qu'une fois et expire au bout de 15 minutes"
-          AC-011-03 "Le premier clic sur le lien crée mon compte et prouve que j'ai accès à cette boîte ;
-                     les suivants me connectent à ce même compte"
-          AC-011-04 "Aucun mot de passe ne m'est jamais demandé"
-          AC-011-05 "Si le lien a expiré, l'application me propose d'en recevoir un nouveau"
-        }
-      }
-      US-012 "En tant que cinéphile du petit écran, je veux me connecter avec mon compte Google,
-              afin de m'inscrire en un geste." {
-        acceptance-criteria {
-          AC-012-01 "Je peux créer mon compte ou me connecter avec Google sans saisir mon adresse e-mail"
-          AC-012-02 "Si mon adresse Google est celle d'un compte déjà créé par lien e-mail, je retrouve ce compte"
-          AC-012-03 "FilmRadar ne demande à Google que mon adresse e-mail et mon nom"
-        }
-      }
-      US-013 "En tant que cinéphile du petit écran, je veux rester connecté sur mon appareil,
-              afin de ne pas devoir me reconnecter à chaque alerte." {
-        acceptance-criteria {
-          AC-013-01 "Je reste connecté sur un appareil pendant au moins 90 jours sans me reconnecter"
-          AC-013-02 "Je peux me déconnecter d'un appareil à tout moment"
-        }
-      }
-      US-014 "En tant que cinéphile du petit écran, je veux supprimer mon compte,
-              afin que FilmRadar ne garde plus mes données." {
-        acceptance-criteria {
-          AC-014-01 "Je peux demander la suppression de mon compte depuis l'application"
-          AC-014-02 "Mes données personnelles sont effacées dans un délai de 30 jours"
+          AC-019-01 "La fiche d'un film est consultable sans compte et peut être trouvée par un moteur de recherche"
+          AC-019-02 "Si je veux marquer le film sans être connecté, on me propose de me connecter ou de créer un compte"
+          AC-019-03 "Une fois connecté, la mention que je voulais poser est appliquée sans que j'aie à la refaire"
         }
       }
     }
@@ -499,7 +602,7 @@ product "FilmRadar" {
                        par le moyen le moins cher pour moi"
     priority should
     status accepted
-    addresses "Savoir quoi regarder parmi mes envies, maintenant", "Ne pas regretter d'avoir payé un film gratuit"
+    addresses "Savoir quoi regarder parmi mes envies, maintenant", "Ne pas regretter d'avoir payé un film gratuit", "Savoir où regarder un film", "Ne pas payer un film déjà inclus dans mes abonnements"
     advances "Trafic qualifié vers les plateformes", "Monétisation par les plateformes"
     tested-by "Les plateformes paieront pour un trafic à forte intention"
     non-goals {
@@ -509,13 +612,13 @@ product "FilmRadar" {
     }
   }
 
-  feature FEAT-002 "Mes films : j'aime / envie de voir" {
-    summary "Marquer un film comme aimé et/ou comme envie de voir, et retrouver ces listes"
+  feature FEAT-002 "Mes films : j'aime / je n'aime pas / envie de voir / vu" {
+    summary "Marquer un film comme aimé, pas aimé, envie de voir ou vu, et retrouver ces listes"
     persona "Cinéphile du petit écran"
     value-proposition "Un seul endroit pour garder ses films ; chaque envie de voir est automatiquement sous radar"
     priority must
     status proposed
-    addresses "Garder la trace des films qui m'intéressent"
+    addresses "Garder la trace des films qui m'intéressent", "Garder la trace des films qui m'intéressent — spectateur de passage"
     advances "Adoption et rétention"
     non-goals {
       "Noter les films sur une échelle (étoiles, note sur 10)"
@@ -533,8 +636,70 @@ product "FilmRadar" {
               afin de ne pas l'oublier." {
         acceptance-criteria {
           AC-003-01 "Je peux marquer et démarquer un film comme envie de voir"
-          AC-003-02 "Un même film peut être à la fois aimé et envie de voir (pour le revoir)"
-          AC-003-03 "Marquer un film comme envie de voir le met sous radar, sans autre action"
+          AC-003-02 "Un film aimé ou vu peut aussi être marqué envie de voir (pour le revoir)"
+          AC-003-03 "Quand je marque un film comme envie de voir, je vois qu'il est désormais sous radar"
+        }
+      }
+      US-015 "En tant que cinéphile du petit écran, je veux indiquer que j'ai vu un film,
+              afin de distinguer ce que j'ai déjà vu de ce que je veux voir." {
+        acceptance-criteria {
+          AC-015-01 "Je peux marquer et démarquer un film comme vu"
+          AC-015-02 "Je retrouve la liste de mes films vus"
+          AC-015-03 "Quand je marque comme vu un film que j'avais envie de voir, on me propose de retirer l'envie (sans la retirer d'office, pour pouvoir le revoir, et sans interrompre ce que je fais)"
+          AC-015-04 "Marquer un film comme aimé le marque aussi comme vu"
+        }
+      }
+      US-023 "En tant que cinéphile du petit écran, je veux indiquer que je n'aime pas un film,
+              afin qu'il ne me soit plus proposé." {
+        acceptance-criteria {
+          AC-023-01 "Je peux marquer et démarquer un film « je n'aime pas », que je l'aie vu ou non"
+          AC-023-02 "Je retrouve la liste des films que je n'aime pas"
+          AC-023-03 "« Je n'aime pas » remplace « j'aime » et « envie de voir », et inversement : la dernière mention posée l'emporte"
+        }
+      }
+      US-016 "En tant que cinéphile du petit écran, je veux voir en tête de mes listes les films
+              que je peux regarder, afin de choisir sans parcourir toute la liste." {
+        acceptance-criteria {
+          AC-016-01 "Mes listes montrent d'abord les films en cours de diffusion, puis ceux dont une diffusion est annoncée, puis les autres ; ensuite par date de prochaine diffusion, puis par ordre alphabétique"
+        }
+      }
+    }
+  }
+
+  feature FEAT-015 "Recommander un film à un proche" {
+    summary "Envoyer à un proche une recommandation qu'il n'a plus qu'à accepter ou refuser,
+             sans chercher le film"
+    persona "Cinéphile du petit écran"
+    value-proposition "Un conseil entre proches ne se perd plus : accepté, le film est aussitôt sous radar"
+    priority should
+    status proposed
+    addresses "Faire découvrir un film à mes proches", "Garder la trace des films qui m'intéressent — spectateur de passage"
+    advances "Adoption et rétention"
+    non-goals {
+      "Envoyer nous-mêmes un e-mail ou un SMS aux proches, ou enregistrer leurs coordonnées"
+      "Réseau social : carnet de contacts, fil d'activité, profils publics"
+      "Faire connaître à l'auteur la réponse de son proche"
+    }
+    stories {
+      US-020 "En tant que cinéphile du petit écran, je veux recommander un film à un proche,
+              afin qu'il puisse le garder sans avoir à le chercher." {
+        acceptance-criteria {
+          AC-020-01 "Depuis la fiche d'un film, je crée une recommandation, avec un mot facultatif et le nom sous lequel je signe"
+          AC-020-02 "J'obtiens un lien que j'envoie moi-même par la messagerie de mon choix ; FilmRadar ne me demande aucune coordonnée de mes proches"
+          AC-020-03 "Je peux retirer une recommandation : son lien ne fonctionne plus"
+        }
+      }
+      US-021 "En tant que spectateur de passage, je veux accepter ou refuser un film qu'un proche me recommande,
+              afin de le garder sans rien avoir à chercher." {
+        acceptance-criteria {
+          AC-021-01 "Le lien affiche le film, le mot et la signature de mon proche, sans que j'aie besoin d'un compte"
+          AC-021-02 "J'accepte ou je refuse d'un geste, sans rechercher le film"
+          AC-021-03 "Accepter marque le film « envie de voir », et je vois qu'il est désormais sous radar"
+          AC-021-04 "Si je ne suis pas connecté, je me connecte ou crée un compte, puis mon acceptation s'applique sans la refaire"
+          AC-021-05 "Refuser n'ajoute rien à mes listes et n'exige pas de compte"
+          AC-021-06 "Si j'ai déjà marqué ce film « envie de voir » ou « vu », la page me l'indique"
+          AC-021-07 "Accepter un film ne vaut pas consentement aux alertes par e-mail, qui m'est demandé séparément"
+          AC-021-08 "La page d'une recommandation n'est pas indexée par les moteurs de recherche"
         }
       }
     }
@@ -547,30 +712,35 @@ product "FilmRadar" {
     value-proposition "Ne plus jamais rater un film attendu, sans surveiller les programmes"
     priority must
     status proposed
-    addresses "Ne pas rater la diffusion d'un film attendu", "Ne pas regretter d'avoir payé un film gratuit"
+    addresses "Ne pas rater la diffusion d'un film attendu", "Ne pas regretter d'avoir payé un film gratuit", "Ne pas rater la diffusion d'un film attendu — spectateur de passage"
     advances "Fiabilité du radar", "Adoption et rétention"
     tested-by "L'alerte de diffusion crée la rétention"
     non-goals {
       "Alerter sur les séries ou les émissions"
+      "Notifications push (mobile ou navigateur) — pour commencer, alertes dans l'application et par e-mail seulement"
     }
     stories {
       US-004 "En tant que cinéphile du petit écran, je veux que chaque film que j'ai envie de voir
               soit sous radar, afin d'être prévenu quand il passera à la télé sans geste supplémentaire." {
         acceptance-criteria {
-          AC-004-01 "Un film est sous radar si et seulement s'il est marqué « envie de voir »"
-          AC-004-02 "Retirer la mention « envie de voir » retire le film du radar"
-          AC-004-03 "Le radar reste actif sans limite de durée tant que la mention « envie de voir » est présente"
-          AC-004-04 "Pour revoir un film aimé, je le marque aussi « envie de voir », ce qui le met sous radar"
+          AC-004-01 "Un film est sous radar si et seulement s'il est marqué « envie de voir », sans limite de durée"
         }
       }
       US-005 "En tant que cinéphile du petit écran, je veux recevoir une alerte dès qu'un film
               sous radar est programmé, afin de pouvoir m'organiser." {
         acceptance-criteria {
           AC-005-01 "L'alerte est envoyée dès que la diffusion apparaît dans les programmes connus"
-          AC-005-02 "L'alerte indique le film, la chaîne, la date et l'heure de diffusion"
+          AC-005-02 "L'alerte indique le film, la chaîne, la date et l'heure de diffusion, avec un lien vers la fiche du film"
           AC-005-03 "Un rappel est envoyé le jour de la diffusion"
           AC-005-04 "Une même diffusion ne déclenche qu'une alerte (plus le rappel)"
           AC-005-05 "Si la diffusion est déprogrammée ou déplacée, je suis prévenu"
+          AC-005-06 "Depuis chaque alerte, je peux annuler le rappel de cette diffusion, ou arrêter tous les rappels à venir (je continue de recevoir les alertes)"
+          AC-005-07 "Je peux réactiver les rappels après les avoir tous arrêtés"
+          AC-005-08 "Je peux annuler les rappels depuis une alerte sans avoir à me connecter ; depuis un e-mail, je confirme d'un appui sur la page ouverte"
+          AC-005-09 "Je reçois mes alertes, rappels et avis de changement dans l'application et, si j'y ai consenti, par e-mail"
+          AC-005-10 "Quand j'ouvre l'application, je vois mes alertes non lues"
+          AC-005-11 "Au premier film que je marque « envie de voir », on me propose de recevoir les alertes par e-mail"
+          AC-005-12 "Chaque e-mail d'alerte, de rappel ou d'avis contient un lien pour ne plus en recevoir, sans me connecter, en confirmant d'un appui"
         }
       }
     }
@@ -592,6 +762,39 @@ product "FilmRadar" {
           AC-006-01 "Par défaut, les chaînes de la TNT gratuite sont sélectionnées"
           AC-006-02 "Je peux ajouter ou retirer des chaînes"
           AC-006-03 "Aucune alerte n'est envoyée pour une chaîne non sélectionnée"
+          AC-006-04 "Parmi mes chaînes, je peux désigner mes préférées, sans effet sur les alertes"
+        }
+      }
+    }
+  }
+
+  feature FEAT-016 "Films au programme TV" {
+    summary "Proposer les films des programmes TV en cours et à venir, sans les autres programmes
+             ni les rediffusions en double, sur les chaînes préférées"
+    persona "Cinéphile du petit écran"
+    value-proposition "Repérer en quelques minutes les films à venir, et les mettre sous radar d'un geste"
+    priority should
+    status proposed
+    addresses "Repérer les films à venir à la télé"
+    advances "Adoption et rétention"
+    non-goals {
+      "Afficher les séries, les émissions et les autres programmes qui ne sont pas des films"
+      "Personnaliser selon les goûts — c'est le rôle de FEAT-006 et FEAT-008"
+    }
+    stories {
+      US-022 "En tant que cinéphile du petit écran, je veux parcourir les films des programmes TV en cours et à venir,
+              afin de repérer ceux que j'ai envie de voir." {
+        acceptance-criteria {
+          AC-022-01 "La liste ne contient que des films de long métrage et des téléfilms, en cours ou à venir dans les programmes connus"
+          AC-022-02 "Un film diffusé plusieurs fois n'apparaît qu'une fois, avec sa prochaine diffusion et la liste des suivantes"
+          AC-022-03 "Par défaut, la liste porte sur mes chaînes préférées ou, si je n'en ai pas désigné, sur toutes mes chaînes ; je peux l'élargir à toutes mes chaînes"
+          AC-022-04 "La liste est triée par date de prochaine diffusion, puis par titre"
+          AC-022-05 "Chaque film affiche l'affiche, l'année, le réalisateur, la chaîne et l'heure, et mène à sa fiche"
+          AC-022-06 "Depuis la liste, j'ajoute un film à mes films en un seul clic, avec la mention « envie de voir », « j'aime », « je n'aime pas » ou « vu », sans ouvrir sa fiche ni confirmer"
+          AC-022-07 "Un film qui porte une de mes mentions est géré : sa mention est visible et je peux masquer les films gérés"
+          AC-022-08 "Une diffusion qui n'est pas reconnue avec certitude comme un film du catalogue n'est pas proposée"
+          AC-022-09 "Je peux annuler en un clic la mention que je viens de poser, ce qui rétablit aussi les mentions qu'elle avait remplacées"
+          AC-022-10 "Un film que je n'aime pas n'est plus proposé dans la liste, sauf si je demande à le revoir"
         }
       }
     }
@@ -664,7 +867,7 @@ product "FilmRadar" {
     value-proposition "Profiter aussi des abonnements déjà payés (Netflix, Prime Video…) sans surveiller leurs catalogues"
     priority could
     status proposed
-    addresses "Ne pas rater la diffusion d'un film attendu", "Être prévenu des films qui correspondent à mes goûts"
+    addresses "Ne pas rater la diffusion d'un film attendu", "Être prévenu des films qui correspondent à mes goûts", "Être prévenu quand un film arrive sur mes plateformes"
     advances "Adoption et rétention", "Trafic qualifié vers les plateformes"
   }
 
@@ -707,17 +910,9 @@ product "FilmRadar" {
     threatens "FEAT-003", "Fiabilité du radar"
   }
 
-  risk "Notifications coupées" {
-    statement "L'utilisateur refuse ou coupe les notifications et ne reçoit plus les alertes"
-    likelihood medium
-    impact high
-    mitigation mitigate
-    owner "Anthony (porteur du produit)"
-    threatens "Adoption et rétention"
-  }
-
-  risk "Lien de connexion non reçu" {
-    statement "Le lien de connexion arrive en courrier indésirable ou trop tard, et l'utilisateur abandonne l'inscription"
+  risk "E-mails d'alerte refusés ou non reçus" {
+    statement "L'utilisateur refuse les e-mails d'alerte, s'en désinscrit ou ne les voit pas (indésirables) ; s'il n'ouvre pas
+               FilmRadar, rien d'autre ne le prévient"
     likelihood medium
     impact high
     mitigation mitigate
@@ -754,7 +949,7 @@ product "FilmRadar" {
     statement "Les données personnelles (compte, listes de films, chaînes reçues, abonnements déclarés,
                jeton d'accès à la box) sont traitées conformément au RGPD, y compris le droit à l'effacement"
     source regulatory
-    constrains "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-007", "FEAT-012", "FEAT-013"
+    constrains "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-007", "FEAT-012", "FEAT-015"
   }
 
   constraint "Consentement à la mesure des redirections" {
@@ -764,19 +959,30 @@ product "FilmRadar" {
     constrains "FEAT-012"
   }
 
+  constraint "Politiques de l'organisation" {
+    statement "FilmRadar applique toutes les politiques et fonctionnalités communes de socle/organisation.prd : compte sans mot de passe, pas de consentement aux cookies,
+               modes d'affichage (clair, sombre, automatique, imprimable),
+               tous types d'écrans, accessibilité, sobriété numérique, indexabilité naturelle, sécurité, testabilité, mise à jour
+               à chaque déploiement, compatibilité entre versions, livraison minimale, code sans historique, traçabilité et mesure, exploitation, et informations légales. Pour FilmRadar, les pages publiques sont l'accueil, la recherche et les fiches des films"
+    source organizational
+    constrains "FEAT-001", "FEAT-002", "FEAT-003", "FEAT-012"
+  }
+
   constraint "Consentement aux notifications" {
-    statement "Les alertes par notification ou par e-mail nécessitent le consentement explicite de l'utilisateur"
+    statement "Les alertes par e-mail, et par notification push si elles sont ajoutées un jour, nécessitent le consentement explicite
+               de l'utilisateur ; celles affichées dans l'application n'en nécessitent pas"
     source regulatory
     constrains "FEAT-003"
   }
 
   open-question "Source des programmes TV" {
     question "Quelle source de programmes TV utiliser, avec quelle couverture et quel horizon ?"
-    context "Conditionne tout le radar et le périmètre des chaînes couvertes"
+    context "Conditionne tout le radar et le périmètre des chaînes couvertes. La licence doit aussi permettre
+             d'afficher les films à venir (FEAT-016), et la source distinguer les films des autres programmes"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
     status open
-    blocks "FEAT-003", "FEAT-004"
+    blocks "FEAT-003", "FEAT-004", "FEAT-016"
   }
 
   open-question "Canal d'alerte" {
@@ -784,13 +990,17 @@ product "FilmRadar" {
     context "Détermine s'il faut une application mobile dès la V1 ou si une application web suffit"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
-    status open
+    status resolved
     blocks "FEAT-003"
+    resolution "Décision du 2026-11-29 : pour commencer, alertes dans l'application et par e-mail uniquement,
+                sans notification push. Une application web suffit donc"
   }
 
   open-question "Source du catalogue de films" {
-    question "Quel catalogue de films utiliser pour la recherche (titres français et originaux, affiches) ?"
-    context "Conditionne la recherche et le rapprochement diffusion → film ; licence à vérifier"
+    question "Quel catalogue de films utiliser pour la recherche (titres français et originaux, affiches), téléfilms compris ?"
+    context "Conditionne la recherche et le rapprochement diffusion → film ; licence à vérifier.
+             Réserve à vérifier au fil de l'avancement : les affiches doivent pouvoir s'afficher sans déposer
+             de traceur (politique « Pas de consentement aux cookies » de socle/organisation.prd), sinon FilmRadar doit les servir lui-même"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
     status open
@@ -826,8 +1036,9 @@ product "FilmRadar" {
              (application mobile ou application web)"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
-    status open
-    blocks "FEAT-013"
+    status deferred
+    resolution "Reportée : sans application iOS, la règle de l'App Store ne s'applique pas. À rouvrir si FilmRadar
+                est publié en application iOS"
   }
 
   open-question "Granularité des critères" {
@@ -864,6 +1075,7 @@ product "FilmRadar" {
   // Parcours
   // ---------------------------------------------------------------------------
 
+  // Réalise : Garder la trace des films qui m'intéressent ; Ne pas rater la diffusion d'un film attendu
   journey "Être prévenu qu'un film attendu passe à la télé" for "Cinéphile du petit écran" {
     trigger "Un ami lui conseille un film qu'il n'a pas vu"
     outcome "Il regarde le film à la télé le soir de sa diffusion"
@@ -871,13 +1083,13 @@ product "FilmRadar" {
       step 1 {
         action "Cherche le film dans FilmRadar"
         system-response "Affiche les résultats avec affiche, année et réalisateur"
-        channel app
+        channel web
         emotional-tone neutral
       }
       step 2 {
         action "Marque le film « envie de voir »"
         system-response "Confirme que le film est sous radar"
-        channel app
+        channel web
         emotional-tone confident
       }
       step 3 {
@@ -888,13 +1100,13 @@ product "FilmRadar" {
       step 4 {
         action "Reçoit une alerte : le film passe jeudi à 21h sur une chaîne qu'il reçoit"
         system-response "Envoie l'alerte avec film, chaîne, date et heure"
-        channel app
+        channel email
         emotional-tone delighted
       }
       step 5 {
         action "Reçoit le rappel le jour même"
         system-response "Envoie le rappel de diffusion"
-        channel app
+        channel email
         emotional-tone confident
       }
       step 6 {
@@ -905,6 +1117,7 @@ product "FilmRadar" {
     }
   }
 
+  // Réalise : Savoir quoi regarder parmi mes envies, maintenant
   journey "Choisir un film ce soir parmi mes envies" for "Cinéphile du petit écran" {
     trigger "Il s'installe un soir devant l'écran sans savoir quoi regarder"
     outcome "Il regarde un film qu'il avait noté plusieurs semaines plus tôt"
@@ -918,19 +1131,178 @@ product "FilmRadar" {
         action "Ouvre FilmRadar"
         system-response "Affiche la vue « Ce soir » : ses envies diffusées aujourd'hui sur ses chaînes
                          et, à partir de la R3, disponibles sur ses plateformes"
-        channel app
+        channel web
         emotional-tone neutral
       }
       step 3 {
         action "Retrouve un film conseillé par un ami et oublié depuis"
         system-response "Indique la chaîne et l'heure, ou la plateforme avec un lien direct"
-        channel app
+        channel web
         emotional-tone delighted
       }
       step 4 {
         action "Regarde le film"
         channel external
         emotional-tone confident
+      }
+    }
+  }
+
+  // Réalise : Repérer les films à venir à la télé
+  journey "Repérer un film dans les programmes de la semaine" for "Cinéphile du petit écran" {
+    trigger "Le week-end, il se demande quels films passent dans les jours à venir"
+    outcome "Chaque film de la semaine est géré en un clic, et ceux qui le tentent sont sous radar"
+    steps {
+      step 1 {
+        action "Ouvre les films au programme TV"
+        system-response "Affiche les films à venir sur ses chaînes préférées, sans doublon"
+        channel web
+        emotional-tone neutral
+      }
+      step 2 {
+        action "Parcourt la liste et, pour chaque film, clique une fois : « envie de voir », « j'aime », « je n'aime pas » ou « vu »"
+        system-response "Ajoute aussitôt le film à ses films avec cette mention, sans ouvrir sa fiche, et propose d'annuler"
+        channel web
+        emotional-tone confident
+      }
+      step 3 {
+        action "Masque les films déjà gérés pour ne garder que ceux qui restent"
+        system-response "N'affiche plus que les films sans mention ; ceux marqués « envie de voir » sont sous radar"
+        channel web
+        emotional-tone delighted
+      }
+      step 4 {
+        action "Reçoit le rappel le jour de la diffusion"
+        system-response "Envoie le rappel"
+        channel email
+        emotional-tone confident
+      }
+      step 5 {
+        action "Regarde le film à la télé"
+        channel external
+        emotional-tone delighted
+      }
+    }
+  }
+
+  // Réalise : Garder la trace et Ne pas rater la diffusion (spectateur de passage) ; Ne pas regretter d'avoir payé un film gratuit
+  journey "Voir un jour un film conseillé, sans y penser" for "Spectateur de passage" {
+    trigger "Un proche lui conseille un film, qu'il aimerait voir un jour sans urgence"
+    outcome "Il voit le film gratuitement à la télé, sans l'avoir surveillé"
+    steps {
+      step 1 {
+        action "Trouve la fiche du film depuis un moteur de recherche ou un lien partagé"
+        system-response "Affiche la fiche du film, sans demander de compte"
+        channel web
+        emotional-tone neutral
+      }
+      step 2 {
+        action "Veut marquer le film « envie de voir »"
+        system-response "Lui propose de se connecter ou de créer un compte"
+        channel web
+        emotional-tone anxious
+      }
+      step 3 {
+        action "Ouvre le lien de connexion reçu par e-mail et confirme d'un appui"
+        system-response "Crée son compte et le connecte, sans mot de passe"
+        channel email
+        emotional-tone neutral
+      }
+      step 4 {
+        action "Marque le film et accepte de recevoir les alertes par e-mail"
+        system-response "Confirme que le film est sous radar et enregistre son consentement"
+        channel web
+        emotional-tone confident
+      }
+      step 5 {
+        action "Oublie le film et n'ouvre plus FilmRadar pendant plusieurs mois"
+        channel external
+        emotional-tone neutral
+      }
+      step 6 {
+        action "Reçoit une alerte : le film passe dimanche à 21h sur une chaîne gratuite"
+        system-response "Envoie l'alerte avec film, chaîne, date, heure et lien vers la fiche"
+        channel email
+        emotional-tone delighted
+      }
+      step 7 {
+        action "Reçoit le rappel le jour même"
+        system-response "Envoie le rappel de diffusion"
+        channel email
+        emotional-tone confident
+      }
+      step 8 {
+        action "Regarde le film à la télé"
+        channel external
+        emotional-tone delighted
+      }
+    }
+  }
+
+  // Réalise : Faire découvrir un film à mes proches
+  journey "Recommander un film à un proche" for "Cinéphile du petit écran" {
+    trigger "Un film lui fait penser à un ami"
+    outcome "Son ami a reçu le film et n'a plus qu'à répondre"
+    steps {
+      step 1 {
+        action "Ouvre la fiche du film et choisit de le recommander"
+        system-response "Propose d'ajouter un mot et de signer"
+        channel web
+        emotional-tone confident
+      }
+      step 2 {
+        action "Écrit un mot et valide"
+        system-response "Fournit un lien à partager"
+        channel web
+        emotional-tone neutral
+      }
+      step 3 {
+        action "Envoie le lien à son ami par sa messagerie habituelle"
+        channel external
+        emotional-tone delighted
+      }
+    }
+  }
+
+  // Réalise : Garder la trace et Ne pas rater la diffusion (spectateur de passage)
+  journey "Accepter un film recommandé par un proche" for "Spectateur de passage" {
+    trigger "Il reçoit d'un ami un lien de recommandation"
+    outcome "Le film est sous radar, sans qu'il ait eu à le chercher"
+    steps {
+      step 1 {
+        action "Reçoit le lien dans sa messagerie et l'ouvre"
+        channel external
+        emotional-tone neutral
+      }
+      step 2 {
+        action "Découvre le film et le mot de son ami"
+        system-response "Affiche la recommandation avec deux choix, accepter ou refuser, sans demander de compte"
+        channel web
+        emotional-tone delighted
+      }
+      step 3 {
+        action "Accepte la suggestion"
+        system-response "Garde son acceptation et lui propose de se connecter ou de créer un compte"
+        channel web
+        emotional-tone neutral
+      }
+      step 4 {
+        action "Ouvre le lien de connexion reçu par e-mail et confirme d'un appui"
+        system-response "Le connecte, marque le film « envie de voir » et confirme qu'il est sous radar"
+        channel email
+        emotional-tone confident
+      }
+      step 5 {
+        action "Accepte de recevoir les alertes par e-mail"
+        system-response "Enregistre son consentement"
+        channel web
+        emotional-tone confident
+      }
+      step 6 {
+        action "Oublie le film jusqu'au jour où il reçoit une alerte"
+        system-response "Envoie l'alerte de diffusion"
+        channel email
+        emotional-tone delighted
       }
     }
   }
@@ -947,7 +1319,6 @@ product "FilmRadar" {
       "FEAT-001"
       "FEAT-002"
       "FEAT-003"
-      "FEAT-013"
     }
     entry-criteria {
       "Source des programmes TV choisie et licence validée"
@@ -955,23 +1326,38 @@ product "FilmRadar" {
     }
     exit-criteria {
       "Toutes les fonctionnalités must passent leurs critères d'acceptation"
+      "Les exigences must des socles adoptés sont satisfaites, compte utilisateur compris (FEAT-903 de socle/organisation.prd)"
       "Rapprochement diffusion → film correct dans plus de 95 % des cas sur 4 semaines de test"
       "Bêta fermée lancée avec au moins 30 utilisateurs"
     }
   }
 
-  release "R2 — Alertes ciblées" {
-    target-date "T2 2027"
-    theme "Alertes utiles, savoir quoi regarder ce soir et retrouver un film sans son titre"
+  release "R1.5 — Films au programme" {
+    target-date "Entre la R1 (T1 2027) et la R2 (T2 2027)"
+    theme "Choisir ses chaînes et repérer les films à venir à la télé"
     status planned
     depends-on "R1 — Radar minimal"
     includes {
       "FEAT-004"
-      "FEAT-005"
-      "FEAT-010"
+      "FEAT-016"
+    }
+    entry-criteria {
+      "Licence de la source des programmes TV validée pour l'affichage des films à venir, et pas seulement pour l'alerte"
     }
     exit-criteria {
       "Moins de 2 % d'alertes signalées comme erronées"
+    }
+  }
+
+  release "R2 — Ce soir et recherche" {
+    target-date "T2 2027"
+    theme "Savoir quoi regarder ce soir et retrouver un film sans son titre"
+    status planned
+    depends-on "R1.5 — Films au programme"
+    includes {
+      "FEAT-005"
+      "FEAT-010"
+      "FEAT-015"
     }
   }
 
@@ -979,7 +1365,7 @@ product "FilmRadar" {
     target-date "À définir"
     theme "Savoir où regarder chaque film (télé, streaming, VOD) et ne plus le rater, même absent"
     status planned
-    depends-on "R2 — Alertes ciblées"
+    depends-on "R2 — Ce soir et recherche"
     includes {
       "FEAT-009"
       "FEAT-012"
@@ -1000,7 +1386,7 @@ product "FilmRadar" {
     target-date "À définir"
     theme "Être prévenu et retrouver des films par critère, style et proximité avec ses films aimés"
     status planned
-    depends-on "R2 — Alertes ciblées"
+    depends-on "R2 — Ce soir et recherche"
     includes {
       "FEAT-008"
       "FEAT-011"

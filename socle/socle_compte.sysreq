@@ -124,7 +124,7 @@ requirements "Données personnelles du compte" scoped-to Compte {
         les données propres à son métier ; journaux : REQ-JRN-005 et REQ-JRN-010 de socle_commun.sysreq"
     "Quand la suppression d'un compte est décidée, l'application doit effacer, ou anonymiser de façon irréversible,
      toutes les données personnelles de l'utilisateur dans tous ses composants dans un délai de 30 jours,
-     hors journal de sécurité."
+     hors journal de sécurité et suivi de l'effacement (REQ-CPT-031)."
     priority must
 
   REQ-CPT-024 "Connexion pendant la suppression" : complex
@@ -175,6 +175,25 @@ requirements "Données personnelles du compte" scoped-to Compte {
     :: "Sans cet ordre, un export demandé juste avant la suppression serait vide. Le délai de REQ-CPT-003 ne change pas"
     "Si un export est en attente quand la suppression d'un compte est décidée, alors l'application doit rassembler les données
      de cet export avant de commencer l'effacement."
+    priority must
+
+  REQ-CPT-031 "Suivi d'effacement sans donnée personnelle" : event-driven
+    depends-on REQ-CPT-003
+    source "AC-909-02"
+    :: "Prouve que les effacements sont faits. Tant qu'une sauvegarde contient le compte (REQ-EXP-005 de socle_commun.sysreq),
+        l'identifiant interne sert à rejouer l'effacement (REQ-CPT-032) et reste une donnée pseudonymisée, donc personnelle ;
+        ensuite il disparaît. Le numéro est propre au suivi : le réutiliser ailleurs permettrait de retrouver la personne"
+    "Quand 30 jours se sont écoulés depuis la fin d'un effacement, l'application doit n'en conserver qu'un numéro tiré
+     au hasard, propre à cet effacement, et ses dates."
+    priority must
+
+  REQ-CPT-032 "Effacements rejoués après une restauration" : unwanted
+    depends-on REQ-CPT-003, REQ-CPT-031
+    source "AC-909-02"
+    :: "Une sauvegarde ramène les comptes effacés depuis. Le suivi des effacements doit donc survivre à la restauration :
+        il ne peut pas être lu dans la sauvegarde restaurée"
+    "Si une sauvegarde est restaurée, alors l'application doit effacer de nouveau, avant de rouvrir le service,
+     les comptes dont la suppression avait été décidée."
     priority must
 
   REQ-CPT-004 "Export des données" : event-driven

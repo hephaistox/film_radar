@@ -953,4 +953,11 @@ requirements "Exploitation" scoped-to Exploitation {
     "L'application doit pouvoir restaurer les données et les consentements de ses utilisateurs avec une perte
      d'au plus 24 heures de modifications."
     priority should
+
+  REQ-EXP-005 "Durée de conservation des sauvegardes" : ubiquitous
+    depends-on REQ-EXP-004
+    source "Constraint: Exploitation"
+    :: "Une donnée effacée survit dans les sauvegardes : leur durée borne cette survie. Vaut aussi pour les copies de l'hébergeur"
+    "L'application ne doit conserver aucune sauvegarde plus de 30 jours."
+    priority must
 }

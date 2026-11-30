@@ -539,6 +539,9 @@ product "FilmRadar" {
           AC-019-01 "La fiche d'un film est consultable sans compte et peut être trouvée par un moteur de recherche"
           AC-019-02 "Si je veux marquer le film sans être connecté, on me propose de me connecter ou de créer un compte"
           AC-019-03 "Une fois connecté, la mention que je voulais poser est appliquée sans que j'aie à la refaire"
+          AC-019-04 "La fiche affiche, lorsqu'ils sont connus, le titre, le titre original, l'affiche, l'année de sortie en France,
+                     le réalisateur, les acteurs, le genre, la durée et le synopsis du film"
+          AC-019-05 "La fiche affiche les prochaines diffusions connues du film sur les chaînes couvertes"
         }
       }
     }
@@ -731,7 +734,7 @@ product "FilmRadar" {
         acceptance-criteria {
           AC-005-01 "L'alerte est envoyée dès que la diffusion apparaît dans les programmes connus"
           AC-005-02 "L'alerte indique le film, la chaîne, la date et l'heure de diffusion, avec un lien vers la fiche du film"
-          AC-005-03 "Un rappel est envoyé le jour de la diffusion"
+          AC-005-03 "Un rappel est envoyé à 9 h le jour de la diffusion, ou 2 heures avant son début si c'est plus tôt"
           AC-005-04 "Une même diffusion ne déclenche qu'une alerte (plus le rappel)"
           AC-005-05 "Si la diffusion est déprogrammée ou déplacée, je suis prévenu"
           AC-005-06 "Depuis chaque alerte, je peux annuler le rappel de cette diffusion, ou arrêter tous les rappels à venir (je continue de recevoir les alertes)"
@@ -741,6 +744,7 @@ product "FilmRadar" {
           AC-005-10 "Quand j'ouvre l'application, je vois mes alertes non lues"
           AC-005-11 "Au premier film que je marque « envie de voir », on me propose de recevoir les alertes par e-mail"
           AC-005-12 "Chaque e-mail d'alerte, de rappel ou d'avis contient un lien pour ne plus en recevoir, sans me connecter, en confirmant d'un appui"
+          AC-005-13 "Si j'ai envie de voir un film dont une diffusion est déjà annoncée, je reçois aussi une alerte"
         }
       }
     }
@@ -978,11 +982,11 @@ product "FilmRadar" {
   open-question "Source des programmes TV" {
     question "Quelle source de programmes TV utiliser, avec quelle couverture et quel horizon ?"
     context "Conditionne tout le radar et le périmètre des chaînes couvertes. La licence doit aussi permettre
-             d'afficher les films à venir (FEAT-016), et la source distinguer les films des autres programmes"
+             d'afficher les prochaines diffusions sur les fiches publiques (FEAT-001) et les films à venir (FEAT-016), et la source distinguer les films des autres programmes"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
     status open
-    blocks "FEAT-003", "FEAT-004", "FEAT-016"
+    blocks "FEAT-001", "FEAT-003", "FEAT-004", "FEAT-016"
   }
 
   open-question "Canal d'alerte" {
@@ -997,8 +1001,9 @@ product "FilmRadar" {
   }
 
   open-question "Source du catalogue de films" {
-    question "Quel catalogue de films utiliser pour la recherche (titres français et originaux, affiches), téléfilms compris ?"
-    context "Conditionne la recherche et le rapprochement diffusion → film ; licence à vérifier.
+    question "Quel catalogue de films utiliser pour la recherche (titres français et originaux, affiches, année de sortie
+              en France, réalisateur, acteurs, genre, durée, synopsis), téléfilms compris ?"
+    context "Conditionne la recherche et le rapprochement diffusion → film ; licence à vérifier, en particulier pour l'affichage public des synopsis et des affiches.
              Réserve à vérifier au fil de l'avancement : les affiches doivent pouvoir s'afficher sans déposer
              de traceur (politique « Pas de consentement aux cookies » de socle/organisation.prd), sinon FilmRadar doit les servir lui-même"
     owner "Anthony (porteur du produit)"

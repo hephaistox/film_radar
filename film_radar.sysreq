@@ -99,8 +99,25 @@ requirements "Recherche de film" scoped-to Catalogue {
     source "AC-019-03"
     :: "Ne pas perdre l'utilisateur dans le détour par la connexion, y compris s'il ouvre le lien de connexion
         sur un autre appareil"
-    "Quand un visiteur se connecte ou crée un compte à la suite d'une demande de marquage, FilmRadar doit poser
+    "Quand un visiteur se connecte ou crée un compte dans les 24 heures qui suivent une demande de marquage, FilmRadar doit poser
      la mention demandée sur le film concerné."
+    priority must
+
+  REQ-CAT-012 "Contenu de la fiche d'un film" : ubiquitous
+    depends-on REQ-CAT-009
+    source "AC-019-04"
+    :: "De quoi décider si l'on a envie de voir le film. Un téléfilm n'a souvent pas d'année de sortie en France.
+        Le droit d'afficher le synopsis dépend de la licence (question ouverte « Source du catalogue de films » du PRD)"
+    "FilmRadar doit afficher sur la fiche d'un film, lorsqu'ils sont connus du catalogue, son titre, son titre original,
+     son affiche, son année de sortie en France, son réalisateur, ses acteurs, son genre, sa durée et son synopsis."
+    priority must
+
+  REQ-CAT-013 "Prochaines diffusions sur la fiche d'un film" : ubiquitous
+    depends-on REQ-CAT-009, REQ-RAD-004, REQ-RAD-006
+    source "AC-019-05"
+    :: "Les alertes et les liens partagés mènent à cette fiche : on doit y trouver quand et où regarder le film"
+    "FilmRadar doit afficher sur la fiche d'un film la chaîne, la date et l'heure de début de chaque diffusion à venir
+     connue de ce film sur une chaîne couverte, de la plus proche à la plus lointaine."
     priority must
 }
 
@@ -181,6 +198,13 @@ requirements "Mes films" scoped-to MesFilms {
     "Quand un utilisateur pose sur un film une mention incompatible avec une mention déjà posée (« je n'aime pas »
      d'une part, « aimé » ou « envie de voir » d'autre part), FilmRadar doit retirer la mention déjà posée."
     priority must
+
+  REQ-ENV-018 "Listes figées pendant la suppression du compte" : state-driven
+    depends-on REQ-ENV-001, REQ-NFR-016
+    source "Constraint: RGPD"
+    :: "Précise REQ-CPT-025 de socle/socle_compte.sysreq ; vaut aussi pour une mention demandée avant la connexion (REQ-CAT-011)"
+    "Tant que le compte d'un utilisateur est en cours de suppression, FilmRadar doit refuser qu'il pose ou retire une mention."
+    priority must
 }
 
 // -----------------------------------------------------------------------------
@@ -192,7 +216,8 @@ requirements "Radar de diffusion" scoped-to Radar {
 
   REQ-RAD-001 "Radar égal envie de voir" : ubiquitous
     source "AC-004-01"
-    :: "Toute envie est surveillée, et seulement les envies"
+    :: "Toute envie est surveillée, et seulement les envies. Écart admis : le temps de propager un changement d'envie,
+        vérifié et corrigé chaque nuit"
     "FilmRadar doit considérer un film comme sous radar pour un utilisateur si et seulement si
      cet utilisateur l'a marqué comme envie de voir."
     priority must
@@ -216,7 +241,7 @@ requirements "Radar de diffusion" scoped-to Radar {
     source "AC-005-01"
     :: "Alerter dès qu'une diffusion est connue suppose de lire les programmes souvent"
     "FilmRadar doit intégrer les programmes publiés par la source des programmes TV
-     au moins une fois toutes les 24 heures."
+     au moins une fois toutes les 6 heures."
     priority must
 
   REQ-RAD-006 "Rattachement d'une diffusion à un film" : ubiquitous
@@ -279,10 +304,11 @@ requirements "Radar de diffusion" scoped-to Radar {
   REQ-RAD-013 "Rappel le jour de la diffusion" : event-driven
     depends-on REQ-RAD-009, REQ-RAD-002
     source "AC-005-03"
-    :: "Une alerte reçue plusieurs jours avant s'oublie ; les cas où le rappel n'est pas envoyé relèvent
+    :: "Une alerte reçue plusieurs jours avant s'oublie. Pour une diffusion de nuit, le rappel peut partir la veille au soir.
+        Heure de la France métropolitaine ; les cas où le rappel n'est pas envoyé relèvent
         de REQ-RAD-002 (envie retirée), REQ-RAD-021 (pas de consentement aux e-mails), REQ-RAD-025 et REQ-RAD-026 (annulation)"
-    "Quand arrive le jour d'une diffusion déjà alertée à un utilisateur, FilmRadar doit envoyer
-     un rappel à cet utilisateur au moins 2 heures avant le début de la diffusion."
+    "Quand arrive le plus tôt de 9 h le jour d'une diffusion déjà alertée à un utilisateur et de 2 heures avant son début,
+     FilmRadar doit envoyer un rappel à cet utilisateur."
     priority must
 
   REQ-RAD-014 "Une seule alerte par diffusion" : ubiquitous
@@ -417,6 +443,39 @@ requirements "Radar de diffusion" scoped-to Radar {
     :: "C'est le moment où l'alerte prend son sens ; l'e-mail est le seul canal qui prévient un utilisateur absent"
     "Quand un utilisateur pose pour la première fois la mention « envie de voir », FilmRadar doit lui proposer
      de recevoir les alertes par e-mail."
+    priority must
+
+  REQ-RAD-032 "Alerte d'une diffusion déjà connue" : event-driven
+    depends-on REQ-RAD-001, REQ-RAD-006, REQ-RAD-014
+    source "AC-005-13"
+    :: "REQ-RAD-009 ne couvre que les diffusions qui apparaissent après l'envie"
+    "Quand un film passe sous radar pour un utilisateur, FilmRadar doit lui envoyer dans l'heure une alerte
+     pour chaque diffusion à venir de ce film déjà intégrée sur une chaîne couverte."
+    priority must
+
+  REQ-RAD-033 "Pas de rappel juste après l'alerte" : unwanted
+    depends-on REQ-RAD-013, REQ-RAD-032
+    source "Goal: Pertinence des alertes"
+    :: "L'alerte émise le jour même tient déjà lieu de rappel"
+    "Si la première alerte d'une diffusion est émise après l'heure prévue pour son rappel, alors FilmRadar
+     ne doit pas envoyer ce rappel."
+    priority should
+
+  REQ-RAD-034 "Activité depuis un e-mail" : event-driven
+    depends-on REQ-RAD-028, REQ-NFR-016
+    source "Constraint: RGPD (socle/organisation.prd)"
+    :: "Alimente REQ-CPT-005 de socle/socle_compte.sysreq : celui qui agit depuis ses alertes, sans se connecter,
+        n'est pas inactif. Un lien vers une fiche n'identifie personne et ne compte donc pas sans connexion"
+    "Quand un utilisateur confirme une action depuis un lien d'un e-mail de FilmRadar, FilmRadar doit la compter
+     comme une activité de son compte."
+    priority could
+
+  REQ-RAD-035 "Radar figé pendant la suppression du compte" : state-driven
+    depends-on REQ-RAD-001, REQ-NFR-016
+    source "Constraint: RGPD"
+    :: "Précise REQ-CPT-025 de socle/socle_compte.sysreq ; annuler ou arrêter les rappels reste possible"
+    "Tant que le compte d'un utilisateur est en cours de suppression, FilmRadar doit refuser toute mise sous radar,
+     toute réactivation des rappels et tout signalement d'alerte de sa part."
     priority must
 }
 

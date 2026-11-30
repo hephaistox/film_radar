@@ -1,0 +1,2619 @@
+// FilmRadar — modèle de domaine de la R1 « Radar minimal »
+// Contextes : Catalogue, MesFilms, Radar. Le contexte Compte, générique, est dans socle/compte.domain.
+// L'échec d'une précondition sur une commande produit l'événement d'erreur « caused-by » cette commande.
+// « utilisateurId » est l'identifiant du compte (CompteUtilisateur du contexte Compte).
+
+organization FilmRadar :: "Surveiller la télévision pour les films que l'on veut voir" {
+  requirements-source "film_radar.sysreq"
+
+  subdomain SurveillanceDesDiffusions core :: "Prévenir à temps, et à bon escient, qu'un film attendu passe à la télé"
+  subdomain SuiviDesFilms supporting :: "Tenir ses films aimés, non aimés, à voir et vus"
+  subdomain CatalogueDeFilms generic :: "Connaître et retrouver les films"
+  subdomain GestionDesComptes generic :: "Identifier les utilisateurs et respecter leurs droits"
+
+  // ###########################################################################
+  // Catalogue
+  // ###########################################################################
+  context Catalogue (cat) :: "Les films et leur recherche, derrière un catalogue externe" {
+    requirements-source "film_radar.sysreq"
+    models CatalogueDeFilms
+    map {
+      upstream MesFilms : OHS
+      upstream Radar : OHS
+      downstream Radar : ACL
+    }
+
+    module Films {
+      exposes { ConsulterLesFilms }
+      requires { SourceDuCatalogue LectureDesFilms LectureDesDiffusionsDuCatalogue }
+
+      api interface ConsulterLesFilms {
+        satisfies [REQ-CAT-001, REQ-CAT-009]
+        exposes RechercheDeFilms.rechercher
+      }
+
+      enum DegreDeCorrespondance :: "Du plus proche au moins proche du texte saisi" {
+        satisfies [REQ-CAT-008]
+        identique
+        debutDuTitre
+        partielle
+      }
+      enum IssueDeRecherche {
+        satisfies [REQ-CAT-005, REQ-CAT-007]
+        filmsTrouves
+        aucunFilm             :: "Aucun film ne correspond au texte saisi"
+        resultatsAnterieurs   :: "Catalogue muet : derniers résultats obtenus pour la même recherche"
+        rechercheIndisponible :: "Catalogue muet et aucun résultat antérieur"
+      }
+
+      value TexteDeRecherche :: "Texte saisi, comparé sans accents, casse, ponctuation ni article initial" {
+        satisfies [REQ-CAT-004]
+        fields { texte : string required minLength(1) maxLength(200) }
+        operations {
+          normalise() : string { safe returns NormalisationDesTitres.normaliser(texte = texte) }
+        }
+      }
+      value FilmTrouve :: "De quoi reconnaître un film et le distinguer d'un homonyme" {
+        satisfies [REQ-CAT-002, REQ-CAT-003]
+        fields {
+          filmId             : uuid required :: "Distingue deux films de même titre"
+          titre              : string required
+          affiche            : string optional
+          anneeDeSortie      : int optional
+          realisateur        : string optional
+          correspondance     : DegreDeCorrespondance required
+          prochaineDiffusion : datetime optional
+        }
+      }
+      value ResultatDeRecherche {
+        satisfies [REQ-CAT-005, REQ-CAT-007, REQ-CAT-008]
+        fields {
+          issue : IssueDeRecherche required
+          films : list<FilmTrouve> required ordered :: "Par correspondance, puis prochaine diffusion (les films sans diffusion en dernier), puis titre"
+        }
+        invariants {
+          issueCoherente :: "Une recherche sans film le dit, une recherche fructueuse a des films" {
+            if issue = aucunFilm or issue = rechercheIndisponible { isEmpty(films) }
+            enforcement rejection
+          }
+        }
+      }
+
+      read-only entity Film :: "Un long métrage ou un téléfilm, fiche publique consultable sans connexion" {
+        satisfies [REQ-CAT-001, REQ-CAT-003, REQ-CAT-009, REQ-CAT-012]
+        sourced-from "Source du catalogue de films"
+        synced-via asynchronous-projection
+        projected-by AdaptateurDuCatalogue
+        identity id : uuid
+        fields {
+          titreFrancais         : string required
+          titreOriginal         : string optional
+          anneeDeSortie         : int optional :: "Sert à reconnaître le film et à rapprocher ses diffusions"
+          anneeDeSortieEnFrance : int optional :: "Absente pour la plupart des téléfilms"
+          realisateur           : string optional
+          affiche               : string optional
+          acteurs               : list<string> optional ordered :: "Dans l'ordre du catalogue"
+          genres                : list<string> optional ordered :: "Tels que fournis par le catalogue"
+          dureeEnMinutes        : int optional min(1)
+          synopsis              : string optional
+        }
+        operations {
+          correspondance(recherche: TexteDeRecherche) : DegreDeCorrespondance {
+            satisfies [REQ-CAT-001, REQ-CAT-004, REQ-CAT-008]
+            safe
+            returns NormalisationDesTitres.comparer(recherche = recherche, titre = titreFrancais, autreTitre = titreOriginal)
+          }
+        }
+      }
+
+      value DiffusionAnnoncee {
+        satisfies [REQ-CAT-013]
+        fields {
+          chaine : string required
+          debut  : datetime required
+        }
+      }
+      read-only entity DiffusionsDuFilm :: "Diffusions à venir d'un film sur les chaînes couvertes, vues du catalogue" {
+        satisfies [REQ-CAT-008, REQ-CAT-013]
+        sourced-from Radar
+        synced-via asynchronous-projection
+        projected-by SuiviDesDiffusionsPourLeCatalogue
+        identity filmId : uuid
+        fields {
+          prochaineDiffusion : datetime optional
+          diffusions         : list<DiffusionAnnoncee> required ordered :: "De la plus proche à la plus lointaine"
+        }
+      }
+
+      domain service NormalisationDesTitres :: "Compare des titres saisis approximativement" {
+        satisfies [REQ-CAT-004]
+        operations {
+          normaliser(texte: string) : string { safe idempotent }
+          comparer(recherche: TexteDeRecherche, titre: string, autreTitre: string?) : DegreDeCorrespondance { safe idempotent }
+        }
+      }
+      domain service RechercheDeFilms :: "Recherche par titre français ou original, même quand le catalogue est muet" {
+        satisfies [REQ-CAT-001, REQ-CAT-005, REQ-CAT-007, REQ-CAT-008]
+        calls { AdaptateurDuCatalogue }
+        operations {
+          rechercher(recherche: TexteDeRecherche) : ResultatDeRecherche {
+            satisfies [REQ-CAT-001, REQ-CAT-008]
+            safe idempotent
+            SourceDuCatalogue.rechercher(texteNormalise = recherche.normalise)
+            returns classer(recherche = recherche)
+          }
+          classer(recherche: TexteDeRecherche) : ResultatDeRecherche {
+            satisfies [REQ-CAT-003, REQ-CAT-008]
+            safe idempotent
+          }
+        }
+      }
+
+      read-only repository FilmRepository for Film {
+        described-by LectureDesFilms
+        getById(id: uuid) : Film
+        search(texteNormalise: string) : list<Film>
+        findByTitreAnneeRealisateur(titre: string, annee: int?, realisateur: string?) : list<Film>
+      }
+      spi interface LectureDesFilms {
+        describes FilmRepository
+        getById(id: uuid) : Film
+        search(texteNormalise: string) : list<Film>
+        findByTitreAnneeRealisateur(titre: string, annee: int?, realisateur: string?) : list<Film>
+      }
+      read-only repository DiffusionsDuFilmRepository for DiffusionsDuFilm {
+        described-by LectureDesDiffusionsDuCatalogue
+        getById(filmId: uuid) : DiffusionsDuFilm
+      }
+      spi interface LectureDesDiffusionsDuCatalogue {
+        describes DiffusionsDuFilmRepository
+        getById(filmId: uuid) : DiffusionsDuFilm
+      }
+      infrastructure service AdaptateurDuCatalogue :: "Traduit le catalogue externe et garde les derniers résultats de chaque recherche" {
+        satisfies [REQ-CAT-007]
+        described-by SourceDuCatalogue
+        operations {
+          rechercher(texteNormalise: string) : ResultatDeRecherche
+        }
+      }
+      spi interface SourceDuCatalogue {
+        describes AdaptateurDuCatalogue
+        rechercher(texteNormalise: string) : ResultatDeRecherche :: "Résultats frais, sinon antérieurs, sinon indisponible"
+      }
+      infrastructure service SuiviDesDiffusionsPourLeCatalogue {
+        satisfies [REQ-CAT-008, REQ-CAT-013]
+        operations { rafraichir(filmId: uuid) }
+      }
+
+      query GetFilm :: "Fiche publique d'un film" {
+        satisfies [REQ-CAT-009, REQ-CAT-012]
+        reads-from FilmRepository
+        fields { filmId : uuid required }
+        returns Film
+      }
+      query GetDiffusionsDuFilm :: "Affichées sur la fiche publique" {
+        satisfies [REQ-CAT-013]
+        reads-from DiffusionsDuFilmRepository
+        fields { filmId : uuid required }
+        returns DiffusionsDuFilm
+      }
+      query FindFilms {
+        satisfies [REQ-CAT-001]
+        reads-from FilmRepository
+        fields { recherche : TexteDeRecherche required }
+        returns ResultatDeRecherche
+      }
+    }
+  }
+
+  // ###########################################################################
+  // Mes films
+  // ###########################################################################
+  context MesFilms (mes) :: "Ce que chaque utilisateur pense des films et ceux qu'il veut voir" {
+    requirements-source "film_radar.sysreq"
+    models SuiviDesFilms
+    map {
+      downstream Catalogue : ACL
+      downstream Compte : ACL
+      upstream Radar : OHS
+      downstream Radar : ACL
+    }
+
+    module Suivi {
+      exposes { GererMesFilms }
+      requires { LectureDesComptes ConservationDesSuivis ConservationDesDemandes LectureDesDisponibilites LectureDesFilmsSuivis }
+
+      api interface GererMesFilms {
+        satisfies [REQ-ENV-001]
+        exposes SuiviDeFilm."Aimer"
+        exposes SuiviDeFilm."Ne pas aimer"
+        exposes SuiviDeFilm."Retirer son avis"
+        exposes SuiviDeFilm."Vouloir voir"
+        exposes SuiviDeFilm."Renoncer à voir"
+        exposes SuiviDeFilm."Marquer comme vu"
+        exposes SuiviDeFilm."Démarquer vu"
+        exposes DemandeDeMarquage."Demander un marquage"
+        exposes ClassementDesListes.classer
+      }
+
+      enum Avis {
+        aucun
+        aime
+        naimePas
+      }
+      enum Mention {
+        satisfies [REQ-ENV-001]
+        aime
+        naimePas
+        envieDeVoir
+        vu
+      }
+      enum Disponibilite :: "De ce qu'on peut regarder maintenant à ce dont on ne sait rien" {
+        satisfies [REQ-ENV-016]
+        enCoursDeDiffusion
+        diffusionAVenir
+        aucuneDiffusionConnue
+      }
+      value FilmDeListe {
+        satisfies [REQ-ENV-003, REQ-ENV-016]
+        fields {
+          filmId             : uuid required
+          titre              : string required
+          disponibilite      : Disponibilite required
+          prochaineDiffusion : datetime optional
+        }
+      }
+
+      entity SuiviDeFilm :: "Les mentions d'un utilisateur sur un film ; l'avis, l'envie et le visionnage évoluent chacun de leur côté" {
+        satisfies [REQ-ENV-001, REQ-ENV-003, REQ-ENV-007]
+        identity id : uuid
+        duplicate detection { utilisateurId = utilisateurId and filmId = filmId }
+        fields {
+          utilisateurId : uuid required immutable
+          filmId        : uuid required immutable
+          avis          : Avis required
+          envieDeVoir   : boolean required default(false)
+          vu            : boolean required default(false)
+        }
+        references {
+          film : FilmDuCatalogue 1..1
+        }
+
+        operations {
+          commencer(utilisateurId: uuid, filmId: uuid) : SuiviDeFilm :: "Première mention sur ce film ; rend le suivi existant s'il y en a un" {
+            satisfies [REQ-ENV-001, REQ-ENV-003]
+            unsafe idempotent
+            postcondition unique { SuiviDeFilmRepository.compter(utilisateurId = utilisateurId, filmId = filmId) = 1 }
+            creates SuiviDeFilm {
+              utilisateurId = utilisateurId
+              filmId        = filmId
+              avis          = aucun
+              envieDeVoir   = false
+              vu            = false
+            }
+            emits SuiviCommence { suiviDeFilmId = SuiviDeFilm.id filmId = filmId }
+          }
+
+          "Aimer" on AimerFilm {
+            satisfies [REQ-ENV-001, REQ-ENV-015, REQ-ENV-017, REQ-ENV-018]
+            unsafe idempotent
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = aimerFilm.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            SuiviDeFilm.commencer(utilisateurId = aimerFilm.utilisateurId, filmId = aimerFilm.filmId)
+            sets SuiviDeFilm { avis = aime vu = true }
+            emits FilmAime {
+              suiviDeFilmId = SuiviDeFilm.id
+              utilisateurId = SuiviDeFilm.utilisateurId
+              filmId        = SuiviDeFilm.filmId
+              envieEnCours  = SuiviDeFilm.envieDeVoir
+            }
+          }
+          "Ne pas aimer" on NePasAimerFilm {
+            satisfies [REQ-ENV-001, REQ-ENV-017, REQ-ENV-018]
+            unsafe idempotent
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = nePasAimerFilm.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            SuiviDeFilm.commencer(utilisateurId = nePasAimerFilm.utilisateurId, filmId = nePasAimerFilm.filmId)
+            sets SuiviDeFilm { avis = naimePas envieDeVoir = false }
+            emits FilmNonAime {
+              suiviDeFilmId = SuiviDeFilm.id
+              utilisateurId = SuiviDeFilm.utilisateurId
+              filmId        = SuiviDeFilm.filmId
+            }
+          }
+          "Retirer son avis" on RetirerAvis {
+            satisfies [REQ-ENV-001, REQ-ENV-018]
+            unsafe idempotent
+            resolves SuiviDeFilm from retirerAvis.suiviDeFilmId
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = retirerAvis.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            precondition titulaire { retirerAvis.utilisateurId = SuiviDeFilm.utilisateurId }
+              rejects "Ce suivi appartient à un autre utilisateur"
+            sets SuiviDeFilm { avis = aucun }
+            emits AvisRetire { suiviDeFilmId = SuiviDeFilm.id filmId = SuiviDeFilm.filmId }
+          }
+          "Vouloir voir" on VouloirVoirFilm {
+            satisfies [REQ-ENV-001, REQ-ENV-007, REQ-ENV-008, REQ-ENV-017, REQ-ENV-018]
+            unsafe idempotent
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = vouloirVoirFilm.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            SuiviDeFilm.commencer(utilisateurId = vouloirVoirFilm.utilisateurId, filmId = vouloirVoirFilm.filmId)
+            sets SuiviDeFilm {
+              envieDeVoir = true
+              avis        = if SuiviDeFilm.avis = naimePas then aucun else SuiviDeFilm.avis
+            }
+            emits EnvieExprimee {
+              suiviDeFilmId = SuiviDeFilm.id
+              utilisateurId = SuiviDeFilm.utilisateurId
+              filmId        = SuiviDeFilm.filmId
+            }
+          }
+          "Renoncer à voir" on RenoncerAVoirFilm {
+            satisfies [REQ-ENV-001, REQ-ENV-018]
+            unsafe idempotent
+            resolves SuiviDeFilm from renoncerAVoirFilm.suiviDeFilmId
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = renoncerAVoirFilm.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            precondition titulaire { renoncerAVoirFilm.utilisateurId = SuiviDeFilm.utilisateurId }
+              rejects "Ce suivi appartient à un autre utilisateur"
+            sets SuiviDeFilm { envieDeVoir = false }
+            emits EnvieRetiree {
+              suiviDeFilmId = SuiviDeFilm.id
+              utilisateurId = SuiviDeFilm.utilisateurId
+              filmId        = SuiviDeFilm.filmId
+            }
+          }
+          "Marquer comme vu" on MarquerFilmVu {
+            satisfies [REQ-ENV-001, REQ-ENV-014, REQ-ENV-018]
+            unsafe idempotent
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = marquerFilmVu.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            SuiviDeFilm.commencer(utilisateurId = marquerFilmVu.utilisateurId, filmId = marquerFilmVu.filmId)
+            sets SuiviDeFilm { vu = true }
+            emits FilmVu {
+              suiviDeFilmId = SuiviDeFilm.id
+              utilisateurId = SuiviDeFilm.utilisateurId
+              filmId        = SuiviDeFilm.filmId
+              envieEnCours  = SuiviDeFilm.envieDeVoir
+            }
+          }
+          "Démarquer vu" on DemarquerFilmVu {
+            satisfies [REQ-ENV-001, REQ-ENV-018]
+            unsafe idempotent
+            resolves SuiviDeFilm from demarquerFilmVu.suiviDeFilmId
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = demarquerFilmVu.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            precondition titulaire { demarquerFilmVu.utilisateurId = SuiviDeFilm.utilisateurId }
+              rejects "Ce suivi appartient à un autre utilisateur"
+            sets SuiviDeFilm { vu = false }
+            emits VuRetire { suiviDeFilmId = SuiviDeFilm.id filmId = SuiviDeFilm.filmId }
+          }
+        }
+
+        states {
+          machine AvisSurLeFilm {
+            satisfies [REQ-ENV-017]
+            state sansAvis
+            state aime
+            state naimePas
+
+            [*]      --> sansAvis on commencer
+            sansAvis --> aime     on "Aimer"
+            naimePas --> aime     on "Aimer"
+            sansAvis --> naimePas on "Ne pas aimer"
+            aime     --> naimePas on "Ne pas aimer"
+            aime     --> sansAvis on "Retirer son avis"
+            naimePas --> sansAvis on "Retirer son avis"
+            naimePas --> sansAvis on "Vouloir voir"
+            sansAvis --> sansAvis on "Retirer son avis"
+            sansAvis --> sansAvis on "Vouloir voir"
+            aime     --> aime     on "Aimer"
+            aime     --> aime     on "Vouloir voir"
+            naimePas --> naimePas on "Ne pas aimer"
+          }
+          machine EnvieDeVoirLeFilm {
+            satisfies [REQ-ENV-007, REQ-ENV-017]
+            state sansEnvie
+            state envie
+
+            [*]       --> sansEnvie on commencer
+            sansEnvie --> envie     on "Vouloir voir"
+            envie     --> sansEnvie on "Renoncer à voir"
+            envie     --> sansEnvie on "Ne pas aimer"
+            envie     --> envie     on "Vouloir voir"
+            sansEnvie --> sansEnvie on "Renoncer à voir"
+            sansEnvie --> sansEnvie on "Ne pas aimer"
+          }
+          machine VisionnageDuFilm {
+            satisfies [REQ-ENV-015]
+            state nonVu
+            state vu
+
+            [*]   --> nonVu on commencer
+            nonVu --> vu    on "Marquer comme vu"
+            nonVu --> vu    on "Aimer"
+            vu    --> nonVu on "Démarquer vu"
+            vu    --> vu    on "Marquer comme vu"
+            vu    --> vu    on "Aimer"
+            nonVu --> nonVu on "Démarquer vu"
+          }
+        }
+
+        invariants {
+          pasDEnvieSansGout :: "On ne veut pas voir un film qu'on n'aime pas" {
+            satisfies [REQ-ENV-017]
+            if avis = naimePas { envieDeVoir = false }
+            enforcement rejection
+          }
+        }
+      }
+
+      entity DemandeDeMarquage :: "Mention demandée par un visiteur, à appliquer quand il se connecte, y compris sur un autre appareil" {
+        satisfies [REQ-CAT-010, REQ-CAT-011]
+        identity id : uuid
+        fields {
+          filmId     : uuid required immutable
+          mention    : Mention required immutable
+          demandeeLe : datetime required immutable
+          expireLe   : datetime required immutable :: "24 heures après la demande"
+        }
+        operations {
+          "Demander un marquage" on DemanderMarquage {
+            satisfies [REQ-CAT-010]
+            unsafe
+            creates DemandeDeMarquage {
+              filmId     = demanderMarquage.filmId
+              mention    = demanderMarquage.mention
+              demandeeLe = now()
+              expireLe   = now() + 24 hours
+            }
+            emits ConnexionRequisePourMarquer { demandeDeMarquageId = DemandeDeMarquage.id filmId = DemandeDeMarquage.filmId }
+          }
+          "Appliquer le marquage" on AppliquerMarquage {
+            satisfies [REQ-CAT-011]
+            unsafe idempotent
+            resolves DemandeDeMarquage from appliquerMarquage.demandeDeMarquageId
+            emits MarquageARealiser {
+              demandeDeMarquageId = DemandeDeMarquage.id
+              utilisateurId       = appliquerMarquage.utilisateurId
+              filmId              = DemandeDeMarquage.filmId
+              mention             = DemandeDeMarquage.mention
+            }
+          }
+          "Oublier le marquage" on OublierMarquage {
+            satisfies [REQ-CAT-011]
+            unsafe idempotent
+            resolves DemandeDeMarquage from oublierMarquage.demandeDeMarquageId
+            emits DemandeDeMarquageOubliee { demandeDeMarquageId = DemandeDeMarquage.id }
+          }
+        }
+        states {
+          machine VieDeLaDemande {
+            state enAttente
+            final appliquee
+            final oubliee
+
+            [*]       --> enAttente on "Demander un marquage"
+            enAttente --> appliquee on "Appliquer le marquage" {
+              precondition nonExpiree { now() <= expireLe } rejects "La demande de marquage est trop ancienne"
+            }
+            enAttente --> oubliee   on "Oublier le marquage"
+          }
+        }
+      }
+
+      read-only entity EtatDuCompte :: "Un compte en cours de suppression n'enregistre plus rien" {
+        satisfies [REQ-ENV-018]
+        sourced-from Compte
+        synced-via synchronous-query
+        identity utilisateurId : uuid
+        fields { modifiable : boolean required }
+      }
+      read-only entity FilmDuCatalogue :: "Gardé localement : les listes restent lisibles si le catalogue est indisponible" {
+        satisfies [REQ-CAT-007]
+        sourced-from Catalogue
+        synced-via asynchronous-projection
+        projected-by SuiviDesFilmsDuCatalogue
+        identity filmId : uuid
+        fields {
+          titre   : string required
+          affiche : string optional
+        }
+      }
+      read-only entity DisponibiliteDuFilm {
+        satisfies [REQ-ENV-016]
+        sourced-from Radar
+        synced-via asynchronous-projection
+        projected-by SuiviDesDisponibilites
+        identity filmId : uuid
+        fields {
+          debutEnCours       : datetime optional
+          finEnCours         : datetime optional
+          prochaineDiffusion : datetime optional
+        }
+        operations {
+          disponibilite(instant: datetime) : Disponibilite {
+            safe
+            returns if debutEnCours <= instant and instant < finEnCours then enCoursDeDiffusion
+              else (if prochaineDiffusion > instant then diffusionAVenir else aucuneDiffusionConnue)
+          }
+        }
+      }
+
+      domain service ClassementDesListes {
+        satisfies [REQ-ENV-003, REQ-ENV-016]
+        operations {
+          classer(utilisateurId: uuid, mention: Mention, instant: datetime) : list<FilmDeListe> :: "Par disponibilité, puis prochaine diffusion, puis titre" {
+            satisfies [REQ-ENV-003, REQ-ENV-016]
+            safe idempotent
+          }
+        }
+      }
+      domain service EffacementDesListes {
+        satisfies [REQ-ENV-010]
+        operations {
+          "Effacer les listes" on EffacerListes {
+            satisfies [REQ-ENV-010]
+            unsafe idempotent
+            SuiviDeFilmRepository.removeByUtilisateurId(utilisateurId = effacerListes.utilisateurId)
+            emits ListesEffacees { utilisateurId = effacerListes.utilisateurId }
+          }
+        }
+      }
+
+      repository SuiviDeFilmRepository for SuiviDeFilm {
+        described-by ConservationDesSuivis
+        store(suivi: SuiviDeFilm)
+        getById(id: uuid) : SuiviDeFilm
+        remove(id: uuid)
+        removeByUtilisateurId(utilisateurId: uuid)
+        compter(utilisateurId: uuid, filmId: uuid) : int
+        findByUtilisateurIdAndMention(utilisateurId: uuid, mention: Mention) : list<SuiviDeFilm>
+      }
+      spi interface ConservationDesSuivis {
+        describes SuiviDeFilmRepository
+        store(suivi: SuiviDeFilm)
+        getById(id: uuid) : SuiviDeFilm
+        remove(id: uuid)
+        removeByUtilisateurId(utilisateurId: uuid)
+        compter(utilisateurId: uuid, filmId: uuid) : int
+        findByUtilisateurIdAndMention(utilisateurId: uuid, mention: Mention) : list<SuiviDeFilm>
+      }
+      repository DemandeDeMarquageRepository for DemandeDeMarquage {
+        described-by ConservationDesDemandes
+        store(demande: DemandeDeMarquage)
+        getById(id: uuid) : DemandeDeMarquage
+        remove(id: uuid)
+      }
+      spi interface ConservationDesDemandes {
+        describes DemandeDeMarquageRepository
+        store(demande: DemandeDeMarquage)
+        getById(id: uuid) : DemandeDeMarquage
+        remove(id: uuid)
+      }
+      read-only repository DisponibiliteDuFilmRepository for DisponibiliteDuFilm {
+        described-by LectureDesDisponibilites
+        getById(filmId: uuid) : DisponibiliteDuFilm
+      }
+      spi interface LectureDesDisponibilites {
+        describes DisponibiliteDuFilmRepository
+        getById(filmId: uuid) : DisponibiliteDuFilm
+      }
+      read-only repository EtatDuCompteRepository for EtatDuCompte {
+        described-by LectureDesComptes
+        getById(utilisateurId: uuid) : EtatDuCompte
+        estModifiable(utilisateurId: uuid) : boolean
+      }
+      spi interface LectureDesComptes {
+        describes EtatDuCompteRepository
+        getById(utilisateurId: uuid) : EtatDuCompte
+        estModifiable(utilisateurId: uuid) : boolean :: "Faux si le compte n'existe plus"
+      }
+      read-only repository FilmDuCatalogueRepository for FilmDuCatalogue {
+        described-by LectureDesFilmsSuivis
+        getById(filmId: uuid) : FilmDuCatalogue
+      }
+      spi interface LectureDesFilmsSuivis {
+        describes FilmDuCatalogueRepository
+        getById(filmId: uuid) : FilmDuCatalogue
+      }
+      infrastructure service SuiviDesFilmsDuCatalogue {
+        satisfies [REQ-CAT-007]
+        operations { rafraichir(filmId: uuid) }
+      }
+      infrastructure service SuiviDesDisponibilites {
+        satisfies [REQ-ENV-016]
+        operations { rafraichir(filmId: uuid) }
+      }
+
+      command AimerFilm {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command NePasAimerFilm {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command RetirerAvis {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          suiviDeFilmId : uuid required
+        }
+      }
+      command VouloirVoirFilm {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command RenoncerAVoirFilm {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          suiviDeFilmId : uuid required
+        }
+      }
+      command MarquerFilmVu {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command DemarquerFilmVu {
+        satisfies [REQ-ENV-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          suiviDeFilmId : uuid required
+        }
+      }
+      command DemanderMarquage {
+        satisfies [REQ-CAT-010]
+        identity commandeId : uuid
+        fields {
+          filmId  : uuid required
+          mention : Mention required
+        }
+      }
+      command AppliquerMarquage {
+        satisfies [REQ-CAT-011]
+        identity commandeId : uuid
+        fields {
+          demandeDeMarquageId : uuid required
+          utilisateurId       : uuid required
+        }
+      }
+      command OublierMarquage {
+        satisfies [REQ-CAT-011]
+        identity commandeId : uuid
+        fields { demandeDeMarquageId : uuid required }
+      }
+      command EffacerListes {
+        satisfies [REQ-ENV-010]
+        identity commandeId : uuid
+        fields { utilisateurId : uuid required }
+      }
+
+      event SuiviCommence {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        fields {
+          suiviDeFilmId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event FilmAime :: "envieEnCours invite à proposer, sans bloquer, le retrait de l'envie" {
+        satisfies [REQ-ENV-014, REQ-ENV-015]
+        about SuiviDeFilm
+        caused-by AimerFilm
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+          envieEnCours  : boolean required
+        }
+      }
+      event FilmNonAime :: "Publié : le film sort du radar s'il y était" {
+        satisfies [REQ-ENV-017]
+        about SuiviDeFilm
+        caused-by NePasAimerFilm
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event AvisRetire {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by RetirerAvis
+        fields {
+          suiviDeFilmId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event EnvieExprimee :: "Publié ; confirme à l'utilisateur que le film est sous radar" {
+        satisfies [REQ-ENV-008]
+        about SuiviDeFilm
+        caused-by VouloirVoirFilm
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event EnvieRetiree :: "Publié" {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by RenoncerAVoirFilm
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event FilmVu :: "envieEnCours invite à proposer, sans bloquer, le retrait de l'envie" {
+        satisfies [REQ-ENV-014]
+        about SuiviDeFilm
+        caused-by MarquerFilmVu
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+          envieEnCours  : boolean required
+        }
+      }
+      event VuRetire {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by DemarquerFilmVu
+        fields {
+          suiviDeFilmId : uuid required
+          filmId        : uuid required
+        }
+      }
+      event ConnexionRequisePourMarquer :: "Propose de se connecter ; l'identifiant de la demande sert de référence de reprise" {
+        satisfies [REQ-CAT-010]
+        about DemandeDeMarquage
+        caused-by DemanderMarquage
+        fields {
+          demandeDeMarquageId : uuid required
+          filmId              : uuid required
+        }
+      }
+      event MarquageARealiser {
+        satisfies [REQ-CAT-011]
+        about DemandeDeMarquage
+        caused-by AppliquerMarquage
+        fields {
+          demandeDeMarquageId : uuid required
+          utilisateurId       : uuid required
+          filmId              : uuid required
+          mention             : Mention required
+        }
+      }
+      event DemandeDeMarquageOubliee {
+        satisfies [REQ-CAT-011]
+        about DemandeDeMarquage
+        caused-by OublierMarquage
+        fields { demandeDeMarquageId : uuid required }
+      }
+      event ListesEffacees :: "Publié : le composant MesFilms a effacé les données de l'utilisateur" {
+        satisfies [REQ-ENV-010]
+        caused-by EffacerListes
+        fields { utilisateurId : uuid required }
+      }
+      error event AimeRefuse {
+        satisfies [REQ-ENV-018]
+        caused-by AimerFilm
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+          raison        : string required
+        }
+      }
+      error event NonAimeRefuse {
+        satisfies [REQ-ENV-018]
+        caused-by NePasAimerFilm
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+          raison        : string required
+        }
+      }
+      error event EnvieRefusee {
+        satisfies [REQ-ENV-018]
+        caused-by VouloirVoirFilm
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+          raison        : string required
+        }
+      }
+      error event VuRefuse {
+        satisfies [REQ-ENV-018]
+        caused-by MarquerFilmVu
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+          raison        : string required
+        }
+      }
+      error event RetraitDAvisRefuse {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by RetirerAvis
+        fields {
+          suiviDeFilmId : uuid required
+          raison        : string required
+        }
+      }
+      error event RenoncementRefuse {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by RenoncerAVoirFilm
+        fields {
+          suiviDeFilmId : uuid required
+          raison        : string required
+        }
+      }
+      error event DemarquageRefuse {
+        satisfies [REQ-ENV-001]
+        about SuiviDeFilm
+        caused-by DemarquerFilmVu
+        fields {
+          suiviDeFilmId : uuid required
+          raison        : string required
+        }
+      }
+      error event MarquageTropAncien {
+        satisfies [REQ-CAT-011]
+        about DemandeDeMarquage
+        caused-by AppliquerMarquage
+        fields {
+          demandeDeMarquageId : uuid required
+          raison              : string required
+        }
+      }
+
+      external event UtilisateurConnecte {
+        satisfies [REQ-CAT-011]
+        from Compte
+        fields {
+          sessionId : uuid required
+          compteId  : uuid required
+          reprise   : string optional
+        }
+      }
+      external event EffacementCommence {
+        satisfies [REQ-ENV-010]
+        from Compte
+        fields {
+          compteId  : uuid required
+          decideeLe : datetime required
+        }
+      }
+      temporal event DemandeDeMarquageExpiree {
+        satisfies [REQ-CAT-011]
+        about DemandeDeMarquage
+        instant DemandeDeMarquage.expireLe
+        fields { demandeDeMarquageId : uuid required }
+      }
+
+      reaction AppliquerLeMarquageALaConnexion {
+        satisfies [REQ-CAT-011]
+        triggered-by UtilisateurConnecte
+        guard { UtilisateurConnecte.reprise is defined }
+        effects AppliquerMarquage
+      }
+      reaction AimerALaConnexion {
+        satisfies [REQ-CAT-011]
+        triggered-by MarquageARealiser
+        guard { MarquageARealiser.mention = aime }
+        effects AimerFilm
+      }
+      reaction NePasAimerALaConnexion {
+        satisfies [REQ-CAT-011]
+        triggered-by MarquageARealiser
+        guard { MarquageARealiser.mention = naimePas }
+        effects NePasAimerFilm
+      }
+      reaction VouloirVoirALaConnexion {
+        satisfies [REQ-CAT-011]
+        triggered-by MarquageARealiser
+        guard { MarquageARealiser.mention = envieDeVoir }
+        effects VouloirVoirFilm
+      }
+      reaction MarquerVuALaConnexion {
+        satisfies [REQ-CAT-011]
+        triggered-by MarquageARealiser
+        guard { MarquageARealiser.mention = vu }
+        effects MarquerFilmVu
+      }
+      reaction OublierLeMarquageExpire {
+        satisfies [REQ-CAT-011]
+        triggered-by DemandeDeMarquageExpiree
+        effects OublierMarquage
+      }
+      reaction EffacerLesListesALaSuppression {
+        satisfies [REQ-ENV-010]
+        triggered-by EffacementCommence
+        effects EffacerListes
+      }
+
+      query FindMesFilms :: "Une liste par mention, chaque film une seule fois" {
+        satisfies [REQ-ENV-003]
+        reads-from SuiviDeFilmRepository
+        fields {
+          utilisateurId : uuid required
+          mention       : Mention required
+        }
+        returns list<FilmDeListe>
+      }
+    }
+  }
+
+  // ###########################################################################
+  // Radar
+  // ###########################################################################
+  context Radar (rad) :: "Surveiller les programmes TV et prévenir chaque utilisateur de la diffusion de ses envies" {
+    requirements-source "film_radar.sysreq"
+    models SurveillanceDesDiffusions
+    map {
+      downstream Catalogue : ACL
+      downstream MesFilms : ACL
+      downstream Compte : ACL
+      upstream Catalogue : OHS
+      upstream MesFilms : OHS
+    }
+
+    // =========================================================================
+    module Programmes :: "Des programmes TV publiés aux diffusions de films" {
+      exposes { SuivreLesProgrammes }
+      requires { SourceDesProgrammes RechercheDeFilmsPourLeRadar AlerteDExploitation LectureDesChaines ConservationDesIntegrations ConservationDesDiffusions }
+
+      api interface SuivreLesProgrammes {
+        satisfies [REQ-RAD-008]
+        exposes Diffusion."Rattacher à un film"
+      }
+
+      enum GenreDeProgramme :: "Seuls les films sont suivis" {
+        satisfies [REQ-RAD-006]
+        longMetrage
+        telefilm
+      }
+      value AnnonceDeDiffusion :: "Un film tel que le programme l'annonce" {
+        satisfies [REQ-RAD-006]
+        fields {
+          referenceSource : string required
+          chaineId        : uuid required
+          genre           : GenreDeProgramme required
+          titre           : string required
+          annee           : int optional
+          realisateur     : string optional
+          creneau         : Creneau required
+        }
+      }
+      value Creneau {
+        fields {
+          debut : datetime required
+          fin   : datetime required
+        }
+        operations {
+          instantDuRappel() : datetime :: "9 h le jour de la diffusion, ou 2 heures avant le début si c'est plus tôt" {
+            satisfies [REQ-RAD-013]
+            safe
+            returns min(CalendrierLocal.neufHeuresLeJourDe(instant = debut), debut - 2 hours)
+          }
+        }
+        invariants {
+          debutAvantFin :: "Une diffusion finit après avoir commencé" {
+            debut < fin
+            enforcement rejection
+          }
+        }
+      }
+
+      read-only entity Chaine {
+        satisfies [REQ-RAD-004]
+        sourced-from "Source des programmes TV"
+        synced-via synchronous-query
+        identity id : uuid
+        fields {
+          nom       : string required
+          nationale : boolean required
+          tnt       : boolean required
+          gratuite  : boolean required
+        }
+        operations {
+          estCouverte() : boolean {
+            satisfies [REQ-RAD-004]
+            safe
+            returns nationale and tnt and gratuite
+          }
+        }
+      }
+
+      entity IntegrationDesProgrammes :: "Une lecture des programmes publiés" {
+        satisfies [REQ-RAD-005]
+        identity id : uuid
+        fields {
+          demarreeLe : datetime required immutable
+          termineeLe : datetime optional
+        }
+        operations {
+          "Intégrer les programmes" on IntegrerProgrammes {
+            satisfies [REQ-RAD-005]
+            unsafe
+            creates IntegrationDesProgrammes { demarreeLe = now() }
+            SourceDesProgrammes.demanderLesProgrammes(integrationId = IntegrationDesProgrammes.id)
+            emits IntegrationDemarree { integrationDesProgrammesId = IntegrationDesProgrammes.id }
+          }
+          "Terminer l'intégration" on TerminerIntegration {
+            satisfies [REQ-RAD-005]
+            unsafe idempotent
+            resolves IntegrationDesProgrammes from terminerIntegration.integrationDesProgrammesId
+            sets IntegrationDesProgrammes { termineeLe = now() }
+            emits ProgrammesIntegres { integrationDesProgrammesId = IntegrationDesProgrammes.id integresLe = now() }
+          }
+          "Constater l'échec" on ConstaterEchecDIntegration {
+            satisfies [REQ-RAD-020]
+            unsafe idempotent
+            resolves IntegrationDesProgrammes from constaterEchecDIntegration.integrationDesProgrammesId
+            sets IntegrationDesProgrammes { termineeLe = now() }
+            emits IntegrationEchouee { integrationDesProgrammesId = IntegrationDesProgrammes.id raison = constaterEchecDIntegration.raison }
+          }
+        }
+        states {
+          machine VieDeLIntegration {
+            state enCours
+            final reussie
+            final echouee
+
+            [*]     --> enCours on "Intégrer les programmes"
+            enCours --> reussie on "Terminer l'intégration"
+            enCours --> echouee on "Constater l'échec"
+          }
+        }
+      }
+
+      entity Diffusion :: "Le passage d'un film sur une chaîne couverte" {
+        satisfies [REQ-RAD-006, REQ-RAD-007, REQ-RAD-008]
+        identity id : uuid
+        duplicate detection { referenceSource = referenceSource }
+        fields {
+          referenceSource : string required unique immutable
+          chaineId        : uuid required
+          annonce         : AnnonceDeDiffusion required
+          creneau         : Creneau required
+          filmId          : uuid optional
+          integreeLe      : datetime required immutable
+        }
+        references {
+          chaine : Chaine 1..1
+          film   : FilmConnu 0..1
+        }
+        operations {
+          "Annoncer une diffusion" on AnnoncerDiffusion {
+            satisfies [REQ-RAD-004, REQ-RAD-006]
+            unsafe idempotent
+            resolves Chaine from annoncerDiffusion.annonce.chaineId
+            precondition chaineCouverte { Chaine.estCouverte() } rejects "Cette chaîne n'est pas couverte"
+            creates Diffusion {
+              referenceSource = annoncerDiffusion.annonce.referenceSource
+              chaineId        = annoncerDiffusion.annonce.chaineId
+              annonce         = annoncerDiffusion.annonce
+              creneau         = annoncerDiffusion.annonce.creneau
+              integreeLe      = now()
+            }
+            emits DiffusionAnnoncee { diffusionId = Diffusion.id }
+          }
+          "Rattacher automatiquement" on RattacherAutomatiquement {
+            satisfies [REQ-RAD-006, REQ-RAD-007]
+            unsafe
+            resolves Diffusion from rattacherAutomatiquement.diffusionId
+            precondition unSeulFilm { RapprochementDesFilms.estCertain(annonce = Diffusion.annonce) }
+              rejects "La diffusion ne correspond pas à un seul film avec certitude"
+            sets Diffusion { filmId = RapprochementDesFilms.filmCertain(annonce = Diffusion.annonce) }
+            emits DiffusionRattachee { diffusionId = Diffusion.id filmId = Diffusion.filmId }
+          }
+          "Mettre à vérifier" on MettreDiffusionAVerifier {
+            satisfies [REQ-RAD-008]
+            unsafe idempotent
+            resolves Diffusion from mettreDiffusionAVerifier.diffusionId
+            emits DiffusionAVerifier { diffusionId = Diffusion.id }
+          }
+          "Rattacher à un film" on RattacherAUnFilm :: "Correction par l'équipe d'exploitation" {
+            satisfies [REQ-RAD-008]
+            unsafe
+            resolves Diffusion from rattacherAUnFilm.diffusionId
+            sets Diffusion { filmId = rattacherAUnFilm.filmId }
+            emits DiffusionRattachee { diffusionId = Diffusion.id filmId = Diffusion.filmId }
+          }
+          "Déplacer" on DeplacerDiffusion {
+            satisfies [REQ-RAD-016]
+            unsafe idempotent
+            resolves Diffusion from deplacerDiffusion.diffusionId
+            sets Diffusion {
+              chaineId = deplacerDiffusion.chaineId
+              creneau  = deplacerDiffusion.creneau
+            }
+            emits DiffusionDeplacee { diffusionId = Diffusion.id chaineId = Diffusion.chaineId creneau = Diffusion.creneau }
+          }
+          "Déprogrammer" on DeprogrammerDiffusion {
+            satisfies [REQ-RAD-015]
+            unsafe idempotent
+            resolves Diffusion from deprogrammerDiffusion.diffusionId
+            emits DiffusionDeprogrammee { diffusionId = Diffusion.id }
+          }
+          estCommencee(instant: datetime) : boolean {
+            satisfies [REQ-RAD-017]
+            safe
+            returns creneau.debut <= instant
+          }
+        }
+        states {
+          machine VieDeLaDiffusion {
+            state annoncee
+            state aVerifier {
+              invariants {
+                sansFilm :: "Une diffusion à vérifier n'est rattachée à aucun film" {
+                  satisfies [REQ-RAD-007]
+                  filmId is not defined
+                  enforcement rejection
+                }
+              }
+            }
+            state rattachee {
+              invariants {
+                avecFilm :: "Une diffusion rattachée désigne un film" {
+                  satisfies [REQ-RAD-006]
+                  filmId is defined
+                  enforcement rejection
+                }
+              }
+            }
+            final deprogrammee
+
+            [*]       --> annoncee     on "Annoncer une diffusion"
+            annoncee  --> rattachee    on "Rattacher automatiquement"
+            annoncee  --> aVerifier    on "Mettre à vérifier"
+            aVerifier --> rattachee    on "Rattacher à un film"
+            annoncee  --> annoncee     on "Déplacer"
+            aVerifier --> aVerifier    on "Déplacer"
+            rattachee --> rattachee    on "Déplacer"
+            annoncee  --> deprogrammee on "Déprogrammer"
+            aVerifier --> deprogrammee on "Déprogrammer"
+            rattachee --> deprogrammee on "Déprogrammer"
+          }
+        }
+      }
+
+      read-only entity FilmConnu {
+        satisfies [REQ-RAD-006, REQ-RAD-011]
+        sourced-from Catalogue
+        synced-via synchronous-query
+        identity filmId : uuid
+        fields {
+          titre          : string required
+          lienVersLaFiche : string required
+        }
+      }
+
+      domain service CalendrierLocal :: "Heures de la France métropolitaine" {
+        satisfies [REQ-RAD-013]
+        operations {
+          neufHeuresLeJourDe(instant: datetime) : datetime { safe idempotent }
+        }
+      }
+      domain service RapprochementDesFilms :: "Rapproche une annonce d'un film par titre, année et réalisateur" {
+        satisfies [REQ-RAD-006, REQ-RAD-007]
+        calls { RechercheAuCatalogue }
+        operations {
+          estCertain(annonce: AnnonceDeDiffusion) : boolean {
+            satisfies [REQ-RAD-007]
+            safe idempotent
+            returns size(RechercheDeFilmsPourLeRadar.candidats(annonce = annonce)) = 1
+          }
+          filmCertain(annonce: AnnonceDeDiffusion) : uuid {
+            satisfies [REQ-RAD-006]
+            safe idempotent
+          }
+        }
+      }
+      domain service VeilleDeLaSource {
+        satisfies [REQ-RAD-020]
+        calls { MessagerieDExploitation }
+        operations {
+          "Signaler la source indisponible" on SignalerSourceIndisponible {
+            satisfies [REQ-RAD-020]
+            unsafe idempotent
+            AlerteDExploitation.prevenir(message = "Programmes TV non intégrés depuis plus de 24 heures")
+            emits SourceIndisponibleSignalee { correlationId = signalerSourceIndisponible.commandeId }
+          }
+        }
+      }
+
+      repository IntegrationDesProgrammesRepository for IntegrationDesProgrammes {
+        described-by ConservationDesIntegrations
+        store(integration: IntegrationDesProgrammes)
+        getById(id: uuid) : IntegrationDesProgrammes
+        remove(id: uuid)
+        derniereReussite() : datetime
+      }
+      spi interface ConservationDesIntegrations {
+        describes IntegrationDesProgrammesRepository
+        store(integration: IntegrationDesProgrammes)
+        getById(id: uuid) : IntegrationDesProgrammes
+        remove(id: uuid)
+        derniereReussite() : datetime
+      }
+      repository DiffusionRepository for Diffusion {
+        described-by ConservationDesDiffusions
+        store(diffusion: Diffusion)
+        getById(id: uuid) : Diffusion
+        remove(id: uuid)
+        findAVerifier() : list<Diffusion>
+        findAVenirByFilmId(filmId: uuid) : list<Diffusion>
+      }
+      spi interface ConservationDesDiffusions {
+        describes DiffusionRepository
+        store(diffusion: Diffusion)
+        getById(id: uuid) : Diffusion
+        remove(id: uuid)
+        findAVerifier() : list<Diffusion>
+        findAVenirByFilmId(filmId: uuid) : list<Diffusion>
+      }
+      read-only repository ChaineRepository for Chaine {
+        described-by LectureDesChaines
+        getById(id: uuid) : Chaine
+      }
+      spi interface LectureDesChaines {
+        describes ChaineRepository
+        getById(id: uuid) : Chaine
+      }
+      infrastructure service AdaptateurDesProgrammes :: "Traduit la source : une annonce nouvelle, changée ou disparue devient la commande correspondante" {
+        satisfies [REQ-RAD-004, REQ-RAD-005, REQ-RAD-006]
+        described-by SourceDesProgrammes
+        operations { demanderLesProgrammes(integrationId: uuid) }
+      }
+      spi interface SourceDesProgrammes {
+        describes AdaptateurDesProgrammes
+        demanderLesProgrammes(integrationId: uuid) :: "Longs métrages et téléfilms des chaînes couvertes"
+      }
+      infrastructure service RechercheAuCatalogue {
+        satisfies [REQ-RAD-006]
+        described-by RechercheDeFilmsPourLeRadar
+        operations { candidats(annonce: AnnonceDeDiffusion) : list<uuid> }
+      }
+      spi interface RechercheDeFilmsPourLeRadar {
+        describes RechercheAuCatalogue
+        candidats(annonce: AnnonceDeDiffusion) : list<uuid>
+      }
+      infrastructure service MessagerieDExploitation {
+        satisfies [REQ-RAD-020]
+        described-by AlerteDExploitation
+        operations { prevenir(message: string) }
+      }
+      spi interface AlerteDExploitation {
+        describes MessagerieDExploitation
+        prevenir(message: string)
+      }
+
+      command IntegrerProgrammes {
+        satisfies [REQ-RAD-005]
+        identity commandeId : uuid
+        fields { prevueLe : datetime required }
+      }
+      command TerminerIntegration {
+        satisfies [REQ-RAD-005]
+        identity commandeId : uuid
+        fields { integrationDesProgrammesId : uuid required }
+      }
+      command ConstaterEchecDIntegration {
+        satisfies [REQ-RAD-020]
+        identity commandeId : uuid
+        fields {
+          integrationDesProgrammesId : uuid required
+          raison                     : string required
+        }
+      }
+      command SignalerSourceIndisponible {
+        satisfies [REQ-RAD-020]
+        identity commandeId : uuid
+        fields { derniereIntegrationLe : datetime required }
+      }
+      command AnnoncerDiffusion {
+        satisfies [REQ-RAD-006]
+        identity commandeId : uuid
+        fields { annonce : AnnonceDeDiffusion required }
+      }
+      command RattacherAutomatiquement {
+        satisfies [REQ-RAD-006]
+        identity commandeId : uuid
+        fields { diffusionId : uuid required }
+      }
+      command MettreDiffusionAVerifier {
+        satisfies [REQ-RAD-008]
+        identity commandeId : uuid
+        fields { diffusionId : uuid required }
+      }
+      command RattacherAUnFilm {
+        satisfies [REQ-RAD-008]
+        identity commandeId : uuid
+        fields {
+          diffusionId : uuid required
+          filmId      : uuid required
+        }
+      }
+      command DeplacerDiffusion {
+        satisfies [REQ-RAD-016]
+        identity commandeId : uuid
+        fields {
+          diffusionId : uuid required
+          chaineId    : uuid required
+          creneau     : Creneau required
+        }
+      }
+      command DeprogrammerDiffusion {
+        satisfies [REQ-RAD-015]
+        identity commandeId : uuid
+        fields { diffusionId : uuid required }
+      }
+
+      event IntegrationDemarree {
+        satisfies [REQ-RAD-005]
+        about IntegrationDesProgrammes
+        caused-by IntegrerProgrammes
+        fields { integrationDesProgrammesId : uuid required }
+      }
+      event ProgrammesIntegres {
+        satisfies [REQ-RAD-005]
+        about IntegrationDesProgrammes
+        caused-by TerminerIntegration
+        fields {
+          integrationDesProgrammesId : uuid required
+          integresLe                 : datetime required
+        }
+      }
+      event DiffusionAnnoncee {
+        satisfies [REQ-RAD-006]
+        about Diffusion
+        caused-by AnnoncerDiffusion
+        fields { diffusionId : uuid required }
+      }
+      event DiffusionRattachee :: "Publié" {
+        satisfies [REQ-RAD-006, REQ-RAD-009]
+        about Diffusion
+        fields {
+          diffusionId : uuid required
+          filmId      : uuid required
+        }
+      }
+      event DiffusionAVerifier {
+        satisfies [REQ-RAD-008]
+        about Diffusion
+        caused-by MettreDiffusionAVerifier
+        fields { diffusionId : uuid required }
+      }
+      event DiffusionDeplacee :: "Publié" {
+        satisfies [REQ-RAD-016]
+        about Diffusion
+        caused-by DeplacerDiffusion
+        fields {
+          diffusionId : uuid required
+          chaineId    : uuid required
+          creneau     : Creneau required
+        }
+      }
+      event DiffusionDeprogrammee :: "Publié" {
+        satisfies [REQ-RAD-015]
+        about Diffusion
+        caused-by DeprogrammerDiffusion
+        fields { diffusionId : uuid required }
+      }
+      event SourceIndisponibleSignalee {
+        satisfies [REQ-RAD-020]
+        caused-by SignalerSourceIndisponible
+        fields { correlationId : uuid required }
+      }
+      error event IntegrationEchouee {
+        satisfies [REQ-RAD-020]
+        about IntegrationDesProgrammes
+        caused-by ConstaterEchecDIntegration
+        fields {
+          integrationDesProgrammesId : uuid required
+          raison                     : string required
+        }
+      }
+      error event DiffusionHorsCouverture {
+        satisfies [REQ-RAD-004]
+        caused-by AnnoncerDiffusion
+        fields {
+          referenceSource : string required
+          raison          : string required
+        }
+      }
+      error event RattachementIncertain {
+        satisfies [REQ-RAD-007]
+        about Diffusion
+        caused-by RattacherAutomatiquement
+        fields {
+          diffusionId : uuid required
+          raison      : string required
+        }
+      }
+
+      temporal event IntegrationDue :: "Toutes les 6 heures, au-delà du minimum d'une fois par 24 heures" {
+        satisfies [REQ-RAD-005]
+        schedule "0 */6 * * *"
+        fields { prevueLe : datetime required }
+      }
+      temporal event ProgrammesPerimes {
+        satisfies [REQ-RAD-020]
+        about IntegrationDesProgrammes
+        reference ProgrammesIntegres
+        offset 24 hours
+        guard { IntegrationDesProgrammesRepository.derniereReussite() <= now() - 24 hours }
+        fields {
+          integrationDesProgrammesId : uuid required
+          derniereIntegrationLe      : datetime required
+        }
+      }
+
+      reaction IntegrerQuandCEstDu {
+        satisfies [REQ-RAD-005]
+        triggered-by IntegrationDue
+        effects IntegrerProgrammes
+      }
+      reaction PrevenirQueLaSourceEstMuette {
+        satisfies [REQ-RAD-020]
+        triggered-by ProgrammesPerimes
+        effects SignalerSourceIndisponible
+      }
+      reaction RattacherUneNouvelleDiffusion {
+        satisfies [REQ-RAD-006]
+        triggered-by DiffusionAnnoncee
+        effects RattacherAutomatiquement
+      }
+      reaction MettreDeCoteUnRattachementIncertain {
+        satisfies [REQ-RAD-007, REQ-RAD-008]
+        triggered-by RattachementIncertain
+        effects MettreDiffusionAVerifier
+      }
+
+      query FindDiffusionsAVerifier {
+        satisfies [REQ-RAD-008]
+        reads-from DiffusionRepository
+        fields { }
+        returns list<Diffusion>
+      }
+    }
+
+    // =========================================================================
+    module Alertes :: "Qui prévenir, de quoi, par où et quand" {
+      exposes { SuivreMesAlertes }
+      requires { ExpeditionDEmails LectureDesComptesDuRadar LectureDesConsentements ConservationDesSurveillances ConservationDesPreferences ConservationDesAlertes ConservationDesSignalements ConservationDesMesures }
+      depends on { Programmes }
+
+      api interface SuivreMesAlertes {
+        satisfies [REQ-RAD-024, REQ-RAD-027, REQ-RAD-030]
+        exposes AlerteDeDiffusion."Annuler le rappel"
+        exposes AlerteDeDiffusion."Marquer comme lue"
+        exposes PreferencesDAlerte."Arrêter tous les rappels"
+        exposes PreferencesDAlerte."Réactiver les rappels"
+        exposes SignalementDErreur."Signaler une alerte erronée"
+      }
+
+      enum NatureDEnvoi {
+        alerte
+        rappel
+        avisDeDeprogrammation
+        avisDeDeplacement
+      }
+      enum Canal {
+        satisfies [REQ-RAD-029]
+        application
+        email
+      }
+      enum ActionDAlerte :: "Proposées dans chaque alerte" {
+        satisfies [REQ-RAD-024]
+        annulerCeRappel
+        arreterTousLesRappels
+      }
+      value ContenuDAlerte {
+        satisfies [REQ-RAD-011, REQ-RAD-016, REQ-RAD-024]
+        fields {
+          titreDuFilm      : string required
+          chaine           : string required
+          debut            : datetime required
+          lienVersLaFiche  : string required
+          actionsProposees : set<ActionDAlerte> required
+        }
+      }
+
+      entity Surveillance :: "Un film sous radar pour un utilisateur, tant qu'il en a l'envie et sans limite de durée" {
+        satisfies [REQ-RAD-001]
+        identity id : uuid
+        duplicate detection { utilisateurId = utilisateurId and filmId = filmId }
+        fields {
+          utilisateurId : uuid required immutable
+          filmId        : uuid required immutable
+          active        : boolean required
+        }
+        operations {
+          "Mettre sous radar" on MettreSousRadar {
+            satisfies [REQ-RAD-001, REQ-RAD-035]
+            unsafe idempotent
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = mettreSousRadar.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            creates Surveillance {
+              utilisateurId = mettreSousRadar.utilisateurId
+              filmId        = mettreSousRadar.filmId
+              active        = true
+            }
+            emits FilmMisSousRadar {
+              surveillanceId = Surveillance.id
+              utilisateurId  = Surveillance.utilisateurId
+              filmId         = Surveillance.filmId
+            }
+          }
+          "Sortir du radar" on SortirDuRadar {
+            satisfies [REQ-RAD-001, REQ-RAD-002]
+            unsafe idempotent
+            resolves Surveillance from sortirDuRadar.filmId
+            sets Surveillance { active = false }
+            emits FilmSortiDuRadar { surveillanceId = Surveillance.id utilisateurId = Surveillance.utilisateurId filmId = Surveillance.filmId }
+          }
+        }
+        states {
+          machine VieDeLaSurveillance {
+            state sousRadar
+            state horsRadar
+
+            [*]       --> sousRadar on "Mettre sous radar"
+            sousRadar --> horsRadar on "Sortir du radar"
+            horsRadar --> sousRadar on "Mettre sous radar"
+          }
+        }
+      }
+
+      entity PreferencesDAlerte {
+        satisfies [REQ-RAD-026, REQ-RAD-027, REQ-RAD-031]
+        identity utilisateurId : uuid
+        fields {
+          rappelsArretes      : boolean required default(false)
+          emailsProposesLe    : datetime optional
+        }
+        operations {
+          ouvrir(utilisateurId: uuid) : PreferencesDAlerte {
+            satisfies [REQ-RAD-026]
+            unsafe idempotent
+            creates PreferencesDAlerte { utilisateurId = utilisateurId rappelsArretes = false }
+            emits PreferencesOuvertes { utilisateurId = utilisateurId }
+          }
+          "Arrêter tous les rappels" on ArreterTousLesRappels {
+            satisfies [REQ-RAD-026, REQ-RAD-028]
+            unsafe idempotent
+            resolves PreferencesDAlerte from arreterTousLesRappels.destinataireId
+            sets PreferencesDAlerte { rappelsArretes = true }
+            emits RappelsArretes {
+              utilisateurId = PreferencesDAlerte.utilisateurId
+              depuisUnEmail = arreterTousLesRappels.depuisUnEmail
+            }
+          }
+          "Réactiver les rappels" on ReactiverRappels {
+            satisfies [REQ-RAD-027, REQ-RAD-035]
+            unsafe idempotent
+            resolves PreferencesDAlerte from reactiverRappels.utilisateurId
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = PreferencesDAlerte.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            sets PreferencesDAlerte { rappelsArretes = false }
+            emits RappelsReactives { utilisateurId = PreferencesDAlerte.utilisateurId }
+          }
+          "Proposer les e-mails" on ProposerAlertesParEmail {
+            satisfies [REQ-RAD-031]
+            unsafe
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = proposerAlertesParEmail.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            PreferencesDAlerte.ouvrir(utilisateurId = proposerAlertesParEmail.utilisateurId)
+            precondition jamaisPropose { PreferencesDAlerte.emailsProposesLe is not defined }
+              rejects "Les alertes par e-mail ont déjà été proposées"
+            sets PreferencesDAlerte { emailsProposesLe = now() }
+            emits AlertesParEmailProposees { utilisateurId = PreferencesDAlerte.utilisateurId }
+          }
+        }
+        states {
+          machine Rappels {
+            satisfies [REQ-RAD-026, REQ-RAD-027]
+            state actifs
+            state arretes
+
+            [*]     --> actifs  on ouvrir
+            actifs  --> arretes on "Arrêter tous les rappels"
+            arretes --> actifs  on "Réactiver les rappels"
+          }
+        }
+      }
+
+      domain service ActiviteDepuisLesEmails :: "Une action confirmée depuis un e-mail prouve que le compte sert encore" {
+        satisfies [REQ-RAD-034]
+        operations {
+          "Signaler un lien d'e-mail suivi" on SignalerLienDEmailSuivi {
+            satisfies [REQ-RAD-034]
+            unsafe idempotent
+            emits LienDEmailSuivi {
+              correlationId = signalerLienDEmailSuivi.commandeId
+              compteId      = signalerLienDEmailSuivi.utilisateurId
+              survenueLe    = now()
+            }
+          }
+        }
+      }
+
+      aggregate AlerteDeDiffusion :: "Tout ce qui est envoyé à un utilisateur à propos d'une diffusion" {
+        satisfies [REQ-RAD-009, REQ-RAD-014, REQ-RAD-019]
+        identity id : uuid
+        duplicate detection { utilisateurId = utilisateurId and diffusionId = diffusionId }
+        fields {
+          utilisateurId : uuid optional :: "Absent une fois l'alerte anonymisée"
+          diffusionId   : uuid required immutable
+          filmId        : uuid required immutable
+          integreeLe    : datetime required immutable
+          contenu       : ContenuDAlerte required
+          alerteeLe     : datetime required immutable
+          rappelPrevuLe : datetime required
+        }
+        entities { Envoi }
+        references {
+          envois : Envoi 1..N
+        }
+        operations {
+          "Émettre l'alerte" on EmettreAlerte {
+            satisfies [REQ-RAD-009, REQ-RAD-010, REQ-RAD-011, REQ-RAD-014, REQ-RAD-017, REQ-RAD-029]
+            unsafe idempotent
+            resolves Diffusion from emettreAlerte.diffusionId
+            precondition sousRadar { SurveillanceRepository.estSousRadar(utilisateurId = emettreAlerte.utilisateurId, filmId = Diffusion.filmId) }
+              rejects "Ce film n'est plus sous radar pour cet utilisateur"
+            precondition pasCommencee { not Diffusion.estCommencee(instant = now()) }
+              rejects "La diffusion a déjà commencé"
+            precondition pasDejaAlerte { AlerteDeDiffusionRepository.findPour(utilisateurId = emettreAlerte.utilisateurId, diffusionId = Diffusion.id) = null }
+              rejects "Cette diffusion a déjà été alertée à cet utilisateur"
+            creates AlerteDeDiffusion {
+              utilisateurId = emettreAlerte.utilisateurId
+              diffusionId   = Diffusion.id
+              filmId        = Diffusion.filmId
+              integreeLe    = Diffusion.integreeLe
+              contenu       = RedactionDesAlertes.rediger(diffusionId = Diffusion.id)
+              alerteeLe     = now()
+              rappelPrevuLe = Diffusion.creneau.instantDuRappel
+            }
+            creates Envoi { nature = alerte canal = application contenu = AlerteDeDiffusion.contenu envoyeLe = now() }
+            emits AlerteEmise { alerteDeDiffusionId = AlerteDeDiffusion.id envoiId = Envoi.id utilisateurId = AlerteDeDiffusion.utilisateurId nature = alerte }
+          }
+          "Émettre le rappel" on EmettreRappel {
+            satisfies [REQ-RAD-002, REQ-RAD-013, REQ-RAD-014, REQ-RAD-025, REQ-RAD-026, REQ-RAD-029, REQ-RAD-033]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from emettreRappel.alerteDeDiffusionId
+            precondition sousRadar { SurveillanceRepository.estSousRadar(utilisateurId = AlerteDeDiffusion.utilisateurId, filmId = AlerteDeDiffusion.filmId) }
+              rejects "Ce film n'est plus sous radar pour cet utilisateur"
+            precondition rappelsActifs { not PreferencesDAlerteRepository.rappelsArretes(utilisateurId = AlerteDeDiffusion.utilisateurId) }
+              rejects "L'utilisateur a arrêté tous ses rappels"
+            precondition alerteAnterieure { AlerteDeDiffusion.alerteeLe < AlerteDeDiffusion.rappelPrevuLe }
+              rejects "L'alerte a été émise après l'heure du rappel, elle en tient lieu"
+            precondition aTemps { now() <= AlerteDeDiffusion.contenu.debut - 2 hours }
+              rejects "Il est trop tard pour rappeler cette diffusion"
+            creates Envoi { nature = rappel canal = application contenu = AlerteDeDiffusion.contenu envoyeLe = now() }
+            emits AlerteEmise { alerteDeDiffusionId = AlerteDeDiffusion.id envoiId = Envoi.id utilisateurId = AlerteDeDiffusion.utilisateurId nature = rappel }
+          }
+          "Annuler le rappel" on AnnulerRappel :: "Sans connexion depuis un e-mail ; limité à l'alerte du destinataire" {
+            satisfies [REQ-RAD-025, REQ-RAD-028]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from annulerRappel.alerteDeDiffusionId
+            precondition destinataire { annulerRappel.destinataireId = AlerteDeDiffusion.utilisateurId }
+              rejects "Cette alerte a été envoyée à un autre utilisateur"
+            emits RappelAnnule {
+              alerteDeDiffusionId = AlerteDeDiffusion.id
+              utilisateurId       = AlerteDeDiffusion.utilisateurId
+              depuisUnEmail       = annulerRappel.depuisUnEmail
+            }
+          }
+          "Aviser d'un déplacement" on AviserDUnDeplacement {
+            satisfies [REQ-RAD-016, REQ-RAD-029]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from aviserDUnDeplacement.alerteDeDiffusionId
+            resolves Diffusion from AlerteDeDiffusion.diffusionId
+            precondition nouvelleAnnonce { AlerteDeDiffusion.contenu != RedactionDesAlertes.rediger(diffusionId = Diffusion.id) }
+              rejects "Ce déplacement a déjà été annoncé"
+            sets AlerteDeDiffusion {
+              contenu       = RedactionDesAlertes.rediger(diffusionId = Diffusion.id)
+              rappelPrevuLe = Diffusion.creneau.instantDuRappel
+            }
+            creates Envoi { nature = avisDeDeplacement canal = application contenu = AlerteDeDiffusion.contenu envoyeLe = now() }
+            emits AlerteEmise { alerteDeDiffusionId = AlerteDeDiffusion.id envoiId = Envoi.id utilisateurId = AlerteDeDiffusion.utilisateurId nature = avisDeDeplacement }
+          }
+          "Aviser d'une déprogrammation" on AviserDUneDeprogrammation {
+            satisfies [REQ-RAD-015, REQ-RAD-029]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from aviserDUneDeprogrammation.alerteDeDiffusionId
+            creates Envoi { nature = avisDeDeprogrammation canal = application contenu = AlerteDeDiffusion.contenu envoyeLe = now() }
+            emits AlerteEmise { alerteDeDiffusionId = AlerteDeDiffusion.id envoiId = Envoi.id utilisateurId = AlerteDeDiffusion.utilisateurId nature = avisDeDeprogrammation }
+          }
+          "Expédier par e-mail" on ExpedierParEmail {
+            satisfies [REQ-RAD-014, REQ-RAD-019, REQ-RAD-021, REQ-RAD-029]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from expedierParEmail.alerteDeDiffusionId
+            precondition consentement { ConsentementAuxAlertesRepository.estEnVigueur(utilisateurId = AlerteDeDiffusion.utilisateurId) }
+              rejects "Pas de consentement en vigueur aux alertes par e-mail"
+            precondition encoreSousRadar {
+              expedierParEmail.nature in { avisDeDeplacement, avisDeDeprogrammation }
+              or SurveillanceRepository.estSousRadar(utilisateurId = AlerteDeDiffusion.utilisateurId, filmId = AlerteDeDiffusion.filmId)
+            } rejects "Ce film n'est plus sous radar pour cet utilisateur"
+            precondition pasDejaExpedie { not AlerteDeDiffusionRepository.emailDejaExpedie(envoiId = expedierParEmail.envoiId) }
+              rejects "Cet envoi a déjà été doublé par un e-mail"
+            ExpeditionDEmails.expedier(destinataireId = AlerteDeDiffusion.utilisateurId, nature = expedierParEmail.nature, contenu = AlerteDeDiffusion.contenu)
+            creates Envoi { nature = expedierParEmail.nature canal = email contenu = AlerteDeDiffusion.contenu envoyeLe = now() doubleDe = expedierParEmail.envoiId }
+            emits EmailExpedie { alerteDeDiffusionId = AlerteDeDiffusion.id nature = expedierParEmail.nature }
+          }
+          "Marquer comme lue" on MarquerAlerteLue {
+            satisfies [REQ-RAD-030]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from marquerAlerteLue.alerteDeDiffusionId
+            precondition destinataire { marquerAlerteLue.utilisateurId = AlerteDeDiffusion.utilisateurId }
+              rejects "Cette alerte a été envoyée à un autre utilisateur"
+            foreach AlerteDeDiffusion.envois as envoi {
+              sets Envoi { luLe = now() }
+            }
+            emits AlerteLue { alerteDeDiffusionId = AlerteDeDiffusion.id }
+          }
+          anonymiser() : AlerteDeDiffusion {
+            satisfies [REQ-RAD-023]
+            unsafe idempotent
+            sets AlerteDeDiffusion { utilisateurId = null }
+            emits AlerteAnonymisee { alerteDeDiffusionId = AlerteDeDiffusion.id }
+          }
+        }
+        states {
+          machine VieDeLAlerte {
+            state alertee
+            state rappelAnnule
+            state rappelee
+            state deprogrammee
+            final anonyme {
+              invariants {
+                sansDestinataire :: "Une alerte anonyme ne désigne personne" {
+                  satisfies [REQ-RAD-023]
+                  utilisateurId is not defined
+                  enforcement rejection
+                }
+              }
+            }
+
+            [*]          --> alertee      on "Émettre l'alerte"
+            alertee      --> rappelee     on "Émettre le rappel"
+            alertee      --> rappelAnnule on "Annuler le rappel"
+            alertee      --> alertee      on "Aviser d'un déplacement"
+            rappelAnnule --> rappelAnnule on "Aviser d'un déplacement"
+            rappelee     --> rappelee     on "Aviser d'un déplacement"
+            alertee      --> deprogrammee on "Aviser d'une déprogrammation"
+            rappelAnnule --> deprogrammee on "Aviser d'une déprogrammation"
+            rappelee     --> deprogrammee on "Aviser d'une déprogrammation"
+            alertee      --> anonyme      on anonymiser
+            rappelAnnule --> anonyme      on anonymiser
+            rappelee     --> anonyme      on anonymiser
+            deprogrammee --> anonyme      on anonymiser
+          }
+        }
+        invariants {
+          unEnvoiParCanal :: "Au plus une alerte et un rappel par canal" {
+            satisfies [REQ-RAD-014]
+            every envoi in envois { envoi.nature in { avisDeDeplacement, avisDeDeprogrammation } or envois.compter(envoi.nature, envoi.canal) = 1 }
+            enforcement rejection
+          }
+          alerteDansLHeure :: "L'alerte part dans l'heure qui suit l'intégration de la diffusion" {
+            satisfies [REQ-RAD-010]
+            every envoi in envois { envoi.nature != alerte or envoi.envoyeLe <= integreeLe + 1 hours }
+            enforcement alert
+          }
+        }
+      }
+
+      entity Envoi :: "Un message transmis par un canal" {
+        satisfies [REQ-RAD-019, REQ-RAD-029]
+        identity id : uuid
+        fields {
+          nature   : NatureDEnvoi required immutable
+          canal    : Canal required immutable
+          contenu  : ContenuDAlerte required immutable
+          envoyeLe : datetime required immutable
+          luLe     : datetime optional
+          doubleDe : uuid optional :: "Pour un e-mail, l'envoi dans l'application qu'il double ; un seul e-mail par envoi"
+        }
+        operations {
+          estNonLu() : boolean {
+            satisfies [REQ-RAD-030]
+            safe
+            returns canal = application and luLe is not defined
+          }
+        }
+      }
+
+      entity SignalementDErreur :: "« Ce n'est pas le bon film »" {
+        satisfies [REQ-RAD-018]
+        identity id : uuid
+        duplicate detection { alerteDeDiffusionId = alerteDeDiffusionId }
+        fields {
+          alerteDeDiffusionId : uuid required immutable
+          diffusionId         : uuid required immutable
+          filmId              : uuid required immutable
+          signaleLe           : datetime required immutable
+        }
+        operations {
+          "Signaler une alerte erronée" on SignalerAlerteErronee {
+            satisfies [REQ-RAD-018, REQ-RAD-035]
+            unsafe idempotent
+            resolves AlerteDeDiffusion from signalerAlerteErronee.alerteDeDiffusionId
+            precondition destinataire { signalerAlerteErronee.destinataireId = AlerteDeDiffusion.utilisateurId }
+              rejects "Cette alerte a été envoyée à un autre utilisateur"
+            precondition compteModifiable { EtatDuCompteRepository.estModifiable(utilisateurId = AlerteDeDiffusion.utilisateurId) }
+              rejects "Le compte est en cours de suppression"
+            creates SignalementDErreur {
+              alerteDeDiffusionId = AlerteDeDiffusion.id
+              diffusionId         = AlerteDeDiffusion.diffusionId
+              filmId              = AlerteDeDiffusion.filmId
+              signaleLe           = now()
+            }
+            emits AlerteErroneeSignalee { signalementDErreurId = SignalementDErreur.id alerteDeDiffusionId = AlerteDeDiffusion.id }
+          }
+        }
+      }
+
+      entity MesureDeCouverture :: "Part mensuelle des diffusions de films sous radar qui ont donné lieu à une alerte" {
+        satisfies [REQ-RAD-012, REQ-RAD-019]
+        identity mois : date
+        fields {
+          diffusionsAttendues : int required min(0)
+          diffusionsAlertees  : int required min(0)
+          taux                : decimal required min(0) max(1)
+        }
+        operations {
+          "Mesurer la couverture" on MesurerCouverture {
+            satisfies [REQ-RAD-012]
+            unsafe idempotent
+            creates MesureDeCouverture {
+              mois                = mesurerCouverture.mois
+              diffusionsAttendues = AlerteDeDiffusionRepository.compterAttendues(mois = mesurerCouverture.mois)
+              diffusionsAlertees  = AlerteDeDiffusionRepository.compterAlertees(mois = mesurerCouverture.mois)
+              taux                = if MesureDeCouverture.diffusionsAttendues = 0 then 1 else MesureDeCouverture.diffusionsAlertees / MesureDeCouverture.diffusionsAttendues
+            }
+            emits CouvertureMesuree { mesureId = mesurerCouverture.commandeId mois = MesureDeCouverture.mois taux = MesureDeCouverture.taux }
+          }
+        }
+        invariants {
+          objectifDeCouverture :: "Au moins 95 % des diffusions attendues" {
+            satisfies [REQ-RAD-012]
+            taux >= 0.95
+            enforcement alert
+          }
+        }
+      }
+
+      read-only entity EtatDuCompte :: "Un compte en cours de suppression n'enregistre plus rien" {
+        satisfies [REQ-RAD-035]
+        sourced-from Compte
+        synced-via synchronous-query
+        identity utilisateurId : uuid
+        fields { modifiable : boolean required }
+      }
+      read-only entity ConsentementAuxAlertes :: "Consentement au type d'e-mail facultatif « alertes »" {
+        satisfies [REQ-RAD-021]
+        sourced-from Compte
+        synced-via synchronous-query
+        identity utilisateurId : uuid
+        fields { enVigueur : boolean required }
+      }
+
+      domain service RedactionDesAlertes {
+        satisfies [REQ-RAD-011, REQ-RAD-024]
+        operations {
+          rediger(diffusionId: uuid) : ContenuDAlerte {
+            satisfies [REQ-RAD-011, REQ-RAD-024]
+            safe idempotent
+          }
+        }
+      }
+      domain service DistributionDesAlertes :: "D'une diffusion vers chaque utilisateur concerné, et d'un film vers ses diffusions connues" {
+        satisfies [REQ-RAD-009, REQ-RAD-012, REQ-RAD-015, REQ-RAD-016]
+        operations {
+          "Alerter de la diffusion" on AlerterDeLaDiffusion {
+            satisfies [REQ-RAD-009]
+            unsafe idempotent
+            foreach SurveillanceRepository.findSousRadarByFilmId as surveillance {
+              emits AlerteAEmettre { utilisateurId = surveillance.utilisateurId diffusionId = alerterDeLaDiffusion.diffusionId }
+            }
+          }
+          "Alerter des diffusions connues" on AlerterDesDiffusionsConnues {
+            satisfies [REQ-RAD-032]
+            unsafe idempotent
+            foreach DiffusionRepository.findAVenirByFilmId as diffusion {
+              emits AlerteAEmettre { utilisateurId = alerterDesDiffusionsConnues.utilisateurId diffusionId = diffusion.id }
+            }
+          }
+          "Prévenir d'un déplacement" on PrevenirDUnDeplacement {
+            satisfies [REQ-RAD-016]
+            unsafe idempotent
+            foreach AlerteDeDiffusionRepository.findByDiffusionId as alerteEnvoyee {
+              emits DeplacementAAnnoncer { alerteDeDiffusionId = alerteEnvoyee.id }
+            }
+          }
+          "Prévenir d'une déprogrammation" on PrevenirDUneDeprogrammation {
+            satisfies [REQ-RAD-015]
+            unsafe idempotent
+            foreach AlerteDeDiffusionRepository.findByDiffusionId as alerteEnvoyee {
+              emits DeprogrammationAAnnoncer { alerteDeDiffusionId = alerteEnvoyee.id }
+            }
+          }
+        }
+      }
+      domain service EffacementDuRadar {
+        satisfies [REQ-RAD-023]
+        operations {
+          "Effacer les données du radar" on EffacerDonneesDuRadar {
+            satisfies [REQ-RAD-023]
+            unsafe idempotent
+            SurveillanceRepository.removeByUtilisateurId(utilisateurId = effacerDonneesDuRadar.utilisateurId)
+            PreferencesDAlerteRepository.remove(utilisateurId = effacerDonneesDuRadar.utilisateurId)
+            foreach AlerteDeDiffusionRepository.findByUtilisateurId as alerteEnvoyee {
+              alerteEnvoyee.anonymiser()
+            }
+            emits DonneesDuRadarEffacees { utilisateurId = effacerDonneesDuRadar.utilisateurId }
+          }
+        }
+      }
+
+      repository SurveillanceRepository for Surveillance {
+        described-by ConservationDesSurveillances
+        store(surveillance: Surveillance)
+        getById(id: uuid) : Surveillance
+        remove(id: uuid)
+        removeByUtilisateurId(utilisateurId: uuid)
+        estSousRadar(utilisateurId: uuid, filmId: uuid) : boolean
+        findSousRadarByFilmId(filmId: uuid) : list<Surveillance>
+      }
+      spi interface ConservationDesSurveillances {
+        describes SurveillanceRepository
+        store(surveillance: Surveillance)
+        getById(id: uuid) : Surveillance
+        remove(id: uuid)
+        removeByUtilisateurId(utilisateurId: uuid)
+        estSousRadar(utilisateurId: uuid, filmId: uuid) : boolean
+        findSousRadarByFilmId(filmId: uuid) : list<Surveillance>
+      }
+      repository PreferencesDAlerteRepository for PreferencesDAlerte {
+        described-by ConservationDesPreferences
+        store(preferences: PreferencesDAlerte)
+        getById(utilisateurId: uuid) : PreferencesDAlerte
+        remove(utilisateurId: uuid)
+        rappelsArretes(utilisateurId: uuid) : boolean
+      }
+      spi interface ConservationDesPreferences {
+        describes PreferencesDAlerteRepository
+        store(preferences: PreferencesDAlerte)
+        getById(utilisateurId: uuid) : PreferencesDAlerte
+        remove(utilisateurId: uuid)
+        rappelsArretes(utilisateurId: uuid) : boolean
+      }
+      repository AlerteDeDiffusionRepository for AlerteDeDiffusion {
+        described-by ConservationDesAlertes
+        store(alerte: AlerteDeDiffusion)
+        getById(id: uuid) : AlerteDeDiffusion
+        remove(id: uuid)
+        findPour(utilisateurId: uuid, diffusionId: uuid) : AlerteDeDiffusion
+        findByDiffusionId(diffusionId: uuid) : list<AlerteDeDiffusion>
+        findByUtilisateurId(utilisateurId: uuid) : list<AlerteDeDiffusion>
+        findNonLues(utilisateurId: uuid) : list<AlerteDeDiffusion>
+        compterAttendues(mois: date) : int
+        compterAlertees(mois: date) : int
+        emailDejaExpedie(envoiId: uuid) : boolean
+      }
+      spi interface ConservationDesAlertes {
+        describes AlerteDeDiffusionRepository
+        store(alerte: AlerteDeDiffusion)
+        getById(id: uuid) : AlerteDeDiffusion
+        remove(id: uuid)
+        findPour(utilisateurId: uuid, diffusionId: uuid) : AlerteDeDiffusion
+        findByDiffusionId(diffusionId: uuid) : list<AlerteDeDiffusion>
+        findByUtilisateurId(utilisateurId: uuid) : list<AlerteDeDiffusion>
+        findNonLues(utilisateurId: uuid) : list<AlerteDeDiffusion>
+        compterAttendues(mois: date) : int
+        compterAlertees(mois: date) : int
+        emailDejaExpedie(envoiId: uuid) : boolean
+      }
+      repository SignalementDErreurRepository for SignalementDErreur {
+        described-by ConservationDesSignalements
+        store(signalement: SignalementDErreur)
+        getById(id: uuid) : SignalementDErreur
+        remove(id: uuid)
+      }
+      spi interface ConservationDesSignalements {
+        describes SignalementDErreurRepository
+        store(signalement: SignalementDErreur)
+        getById(id: uuid) : SignalementDErreur
+        remove(id: uuid)
+      }
+      repository MesureDeCouvertureRepository for MesureDeCouverture {
+        described-by ConservationDesMesures
+        store(mesure: MesureDeCouverture)
+        getById(mois: date) : MesureDeCouverture
+        remove(mois: date)
+      }
+      spi interface ConservationDesMesures {
+        describes MesureDeCouvertureRepository
+        store(mesure: MesureDeCouverture)
+        getById(mois: date) : MesureDeCouverture
+        remove(mois: date)
+      }
+      read-only repository EtatDuCompteRepository for EtatDuCompte {
+        described-by LectureDesComptesDuRadar
+        getById(utilisateurId: uuid) : EtatDuCompte
+        estModifiable(utilisateurId: uuid) : boolean
+      }
+      spi interface LectureDesComptesDuRadar {
+        describes EtatDuCompteRepository
+        getById(utilisateurId: uuid) : EtatDuCompte
+        estModifiable(utilisateurId: uuid) : boolean :: "Faux si le compte n'existe plus"
+      }
+      read-only repository ConsentementAuxAlertesRepository for ConsentementAuxAlertes {
+        described-by LectureDesConsentements
+        getById(utilisateurId: uuid) : ConsentementAuxAlertes
+        estEnVigueur(utilisateurId: uuid) : boolean
+      }
+      spi interface LectureDesConsentements {
+        describes ConsentementAuxAlertesRepository
+        getById(utilisateurId: uuid) : ConsentementAuxAlertes
+        estEnVigueur(utilisateurId: uuid) : boolean
+      }
+      infrastructure service EmailsDAlerte :: "Chaque e-mail porte les actions proposées et le lien de désinscription" {
+        satisfies [REQ-RAD-024, REQ-RAD-029]
+        described-by ExpeditionDEmails
+        operations { expedier(destinataireId: uuid, nature: NatureDEnvoi, contenu: ContenuDAlerte) }
+      }
+      spi interface ExpeditionDEmails {
+        describes EmailsDAlerte
+        expedier(destinataireId: uuid, nature: NatureDEnvoi, contenu: ContenuDAlerte)
+      }
+
+      command MettreSousRadar {
+        satisfies [REQ-RAD-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command SortirDuRadar {
+        satisfies [REQ-RAD-001]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command ArreterTousLesRappels {
+        satisfies [REQ-RAD-026]
+        identity commandeId : uuid
+        fields {
+          destinataireId : uuid required :: "Titulaire connecté, ou destinataire de l'alerte d'où vient la demande"
+          depuisUnEmail  : boolean required default(false)
+        }
+      }
+      command ReactiverRappels {
+        satisfies [REQ-RAD-027]
+        identity commandeId : uuid
+        fields { utilisateurId : uuid required }
+      }
+      command ProposerAlertesParEmail {
+        satisfies [REQ-RAD-031]
+        identity commandeId : uuid
+        fields { utilisateurId : uuid required }
+      }
+      command AlerterDeLaDiffusion {
+        satisfies [REQ-RAD-009]
+        identity commandeId : uuid
+        fields {
+          diffusionId : uuid required
+          filmId      : uuid required
+        }
+      }
+      command AlerterDesDiffusionsConnues {
+        satisfies [REQ-RAD-032]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      command PrevenirDUnDeplacement {
+        satisfies [REQ-RAD-016]
+        identity commandeId : uuid
+        fields { diffusionId : uuid required }
+      }
+      command PrevenirDUneDeprogrammation {
+        satisfies [REQ-RAD-015]
+        identity commandeId : uuid
+        fields { diffusionId : uuid required }
+      }
+      command EmettreAlerte {
+        satisfies [REQ-RAD-009]
+        identity commandeId : uuid
+        fields {
+          utilisateurId : uuid required
+          diffusionId   : uuid required
+        }
+      }
+      command EmettreRappel {
+        satisfies [REQ-RAD-013]
+        identity commandeId : uuid
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      command AnnulerRappel {
+        satisfies [REQ-RAD-025, REQ-RAD-028]
+        identity commandeId : uuid
+        fields {
+          alerteDeDiffusionId : uuid required
+          destinataireId      : uuid required
+          depuisUnEmail       : boolean required default(false)
+        }
+      }
+      command SignalerLienDEmailSuivi {
+        satisfies [REQ-RAD-034]
+        identity commandeId : uuid
+        fields { utilisateurId : uuid required }
+      }
+      command AviserDUnDeplacement {
+        satisfies [REQ-RAD-016]
+        identity commandeId : uuid
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      command AviserDUneDeprogrammation {
+        satisfies [REQ-RAD-015]
+        identity commandeId : uuid
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      command ExpedierParEmail {
+        satisfies [REQ-RAD-029]
+        identity commandeId : uuid
+        fields {
+          alerteDeDiffusionId : uuid required
+          envoiId             : uuid required :: "Envoi dans l'application que cet e-mail double"
+          nature              : NatureDEnvoi required
+        }
+      }
+      command MarquerAlerteLue {
+        satisfies [REQ-RAD-030]
+        identity commandeId : uuid
+        fields {
+          alerteDeDiffusionId : uuid required
+          utilisateurId       : uuid required
+        }
+      }
+      command SignalerAlerteErronee {
+        satisfies [REQ-RAD-018]
+        identity commandeId : uuid
+        fields {
+          alerteDeDiffusionId : uuid required
+          destinataireId      : uuid required
+        }
+      }
+      command MesurerCouverture {
+        satisfies [REQ-RAD-012]
+        identity commandeId : uuid
+        fields { mois : date required }
+      }
+      command EffacerDonneesDuRadar {
+        satisfies [REQ-RAD-023]
+        identity commandeId : uuid
+        fields { utilisateurId : uuid required }
+      }
+
+      event FilmMisSousRadar {
+        satisfies [REQ-RAD-001]
+        about Surveillance
+        caused-by MettreSousRadar
+        fields {
+          surveillanceId : uuid required
+          utilisateurId  : uuid required
+          filmId         : uuid required
+        }
+      }
+      event FilmSortiDuRadar {
+        satisfies [REQ-RAD-001]
+        about Surveillance
+        caused-by SortirDuRadar
+        fields {
+          surveillanceId : uuid required
+          utilisateurId  : uuid required
+          filmId         : uuid required
+        }
+      }
+      event PreferencesOuvertes {
+        satisfies [REQ-RAD-026]
+        about PreferencesDAlerte
+        fields { utilisateurId : uuid required }
+      }
+      event RappelsArretes {
+        satisfies [REQ-RAD-026]
+        about PreferencesDAlerte
+        caused-by ArreterTousLesRappels
+        fields {
+          utilisateurId : uuid required
+          depuisUnEmail : boolean required
+        }
+      }
+      event RappelsReactives {
+        satisfies [REQ-RAD-027]
+        about PreferencesDAlerte
+        caused-by ReactiverRappels
+        fields { utilisateurId : uuid required }
+      }
+      event AlertesParEmailProposees {
+        satisfies [REQ-RAD-031]
+        about PreferencesDAlerte
+        caused-by ProposerAlertesParEmail
+        fields { utilisateurId : uuid required }
+      }
+      event AlerteAEmettre {
+        satisfies [REQ-RAD-009]
+        fields {
+          utilisateurId : uuid required
+          diffusionId   : uuid required
+        }
+      }
+      event DeplacementAAnnoncer {
+        satisfies [REQ-RAD-016]
+        about AlerteDeDiffusion
+        caused-by PrevenirDUnDeplacement
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      event DeprogrammationAAnnoncer {
+        satisfies [REQ-RAD-015]
+        about AlerteDeDiffusion
+        caused-by PrevenirDUneDeprogrammation
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      event AlerteEmise :: "Alerte, rappel ou avis visible dans l'application" {
+        satisfies [REQ-RAD-009, REQ-RAD-013, REQ-RAD-029]
+        about AlerteDeDiffusion
+        fields {
+          alerteDeDiffusionId : uuid required
+          envoiId             : uuid required
+          utilisateurId       : uuid required
+          nature              : NatureDEnvoi required
+        }
+      }
+      event EmailExpedie {
+        satisfies [REQ-RAD-019, REQ-RAD-029]
+        about AlerteDeDiffusion
+        caused-by ExpedierParEmail
+        fields {
+          alerteDeDiffusionId : uuid required
+          nature              : NatureDEnvoi required
+        }
+      }
+      event RappelAnnule {
+        satisfies [REQ-RAD-025]
+        about AlerteDeDiffusion
+        caused-by AnnulerRappel
+        fields {
+          alerteDeDiffusionId : uuid required
+          utilisateurId       : uuid required
+          depuisUnEmail       : boolean required
+        }
+      }
+      event LienDEmailSuivi :: "Publié : le contexte Compte le compte comme une activité" {
+        satisfies [REQ-RAD-034]
+        caused-by SignalerLienDEmailSuivi
+        fields {
+          correlationId : uuid required
+          compteId      : uuid required
+          survenueLe    : datetime required
+        }
+      }
+      event AlerteLue {
+        satisfies [REQ-RAD-030]
+        about AlerteDeDiffusion
+        caused-by MarquerAlerteLue
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      event AlerteAnonymisee {
+        satisfies [REQ-RAD-023]
+        about AlerteDeDiffusion
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      event AlerteErroneeSignalee {
+        satisfies [REQ-RAD-018]
+        about SignalementDErreur
+        caused-by SignalerAlerteErronee
+        fields {
+          signalementDErreurId : uuid required
+          alerteDeDiffusionId  : uuid required
+        }
+      }
+      event CouvertureMesuree {
+        satisfies [REQ-RAD-012]
+        caused-by MesurerCouverture
+        fields {
+          mesureId : uuid required
+          mois     : date required
+          taux     : decimal required
+        }
+      }
+      event DonneesDuRadarEffacees :: "Publié : le composant Radar a effacé ou anonymisé les données de l'utilisateur" {
+        satisfies [REQ-RAD-023]
+        caused-by EffacerDonneesDuRadar
+        fields { utilisateurId : uuid required }
+      }
+      error event MiseSousRadarRefusee {
+        satisfies [REQ-RAD-035]
+        caused-by MettreSousRadar
+        fields {
+          utilisateurId : uuid required
+          filmId        : uuid required
+          raison        : string required
+        }
+      }
+      error event ReactivationRefusee {
+        satisfies [REQ-RAD-035]
+        caused-by ReactiverRappels
+        fields {
+          utilisateurId : uuid required
+          raison        : string required
+        }
+      }
+      error event AlerteRefusee {
+        satisfies [REQ-RAD-002, REQ-RAD-014, REQ-RAD-017]
+        caused-by EmettreAlerte
+        fields {
+          utilisateurId : uuid required
+          diffusionId   : uuid required
+          raison        : string required
+        }
+      }
+      error event RappelRefuse {
+        satisfies [REQ-RAD-002, REQ-RAD-013, REQ-RAD-026]
+        about AlerteDeDiffusion
+        caused-by EmettreRappel
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event DeplacementDejaAnnonce {
+        satisfies [REQ-RAD-014]
+        about AlerteDeDiffusion
+        caused-by AviserDUnDeplacement
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event EmailNonExpedie {
+        satisfies [REQ-RAD-002, REQ-RAD-014, REQ-RAD-021]
+        about AlerteDeDiffusion
+        caused-by ExpedierParEmail
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event AnnulationRefusee {
+        satisfies [REQ-RAD-028]
+        about AlerteDeDiffusion
+        caused-by AnnulerRappel
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event LectureRefusee {
+        satisfies [REQ-RAD-030]
+        about AlerteDeDiffusion
+        caused-by MarquerAlerteLue
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event SignalementRefuse {
+        satisfies [REQ-RAD-018]
+        caused-by SignalerAlerteErronee
+        fields {
+          alerteDeDiffusionId : uuid required
+          raison              : string required
+        }
+      }
+      error event PropositionInutile {
+        satisfies [REQ-RAD-031]
+        caused-by ProposerAlertesParEmail
+        fields {
+          utilisateurId : uuid required
+          raison        : string required
+        }
+      }
+
+      external event EnvieExprimee {
+        satisfies [REQ-RAD-001, REQ-RAD-031]
+        from MesFilms
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      external event EnvieRetiree {
+        satisfies [REQ-RAD-001]
+        from MesFilms
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      external event FilmNonAime {
+        satisfies [REQ-RAD-001]
+        from MesFilms
+        fields {
+          suiviDeFilmId : uuid required
+          utilisateurId : uuid required
+          filmId        : uuid required
+        }
+      }
+      external event EffacementCommence {
+        satisfies [REQ-RAD-023]
+        from Compte
+        fields {
+          compteId  : uuid required
+          decideeLe : datetime required
+        }
+      }
+      temporal event RappelDu {
+        satisfies [REQ-RAD-013]
+        about AlerteDeDiffusion
+        instant AlerteDeDiffusion.rappelPrevuLe
+        guard { AlerteDeDiffusion.rappelPrevuLe <= now() }
+        fields { alerteDeDiffusionId : uuid required }
+      }
+      temporal event MesureMensuelleDue {
+        satisfies [REQ-RAD-012]
+        schedule "0 3 1 * *"
+        fields { mois : date required }
+      }
+
+      reaction MettreSousRadarUneEnvie {
+        satisfies [REQ-RAD-001]
+        triggered-by EnvieExprimee
+        effects MettreSousRadar
+      }
+      reaction SortirDuRadarUneEnvieRetiree {
+        satisfies [REQ-RAD-001, REQ-RAD-002]
+        triggered-by EnvieRetiree, FilmNonAime
+        guard { Surveillance.active = true }
+        effects SortirDuRadar
+      }
+      reaction ProposerLesEmailsALaPremiereEnvie {
+        satisfies [REQ-RAD-031]
+        triggered-by EnvieExprimee
+        guard { PreferencesDAlerte.emailsProposesLe is not defined }
+        effects ProposerAlertesParEmail
+      }
+      reaction AlerterDUneDiffusionRattachee {
+        satisfies [REQ-RAD-009]
+        triggered-by DiffusionRattachee
+        guard { Diffusion.creneau.debut > now() }
+        effects AlerterDeLaDiffusion
+      }
+      reaction AlerterDesDiffusionsDejaConnues :: "L'envie arrive parfois après l'annonce de la diffusion" {
+        satisfies [REQ-RAD-032]
+        triggered-by FilmMisSousRadar
+        effects AlerterDesDiffusionsConnues
+      }
+      reaction EmettreChaqueAlerte {
+        satisfies [REQ-RAD-009]
+        triggered-by AlerteAEmettre
+        effects EmettreAlerte
+      }
+      reaction EnvoyerLEmailCorrespondant {
+        satisfies [REQ-RAD-021, REQ-RAD-029]
+        triggered-by AlerteEmise
+        guard { ConsentementAuxAlertes.enVigueur = true }
+        effects ExpedierParEmail
+      }
+      reaction RappelerLeJourDeLaDiffusion {
+        satisfies [REQ-RAD-013, REQ-RAD-025, REQ-RAD-026]
+        triggered-by RappelDu
+        guard { PreferencesDAlerte.rappelsArretes = false }
+        effects EmettreRappel
+      }
+      reaction SignalerUneActionDepuisUnEmail {
+        satisfies [REQ-RAD-034]
+        triggered-by RappelAnnule, RappelsArretes
+        guard { depuisUnEmail = true }
+        effects SignalerLienDEmailSuivi
+      }
+      reaction AnnoncerUnDeplacement :: "Recalcule aussi l'instant du rappel" {
+        satisfies [REQ-RAD-016]
+        triggered-by DiffusionDeplacee
+        effects PrevenirDUnDeplacement
+      }
+      reaction AviserChaqueDestinataireDuDeplacement {
+        satisfies [REQ-RAD-016]
+        triggered-by DeplacementAAnnoncer
+        effects AviserDUnDeplacement
+      }
+      reaction AnnoncerUneDeprogrammation {
+        satisfies [REQ-RAD-015]
+        triggered-by DiffusionDeprogrammee
+        effects PrevenirDUneDeprogrammation
+      }
+      reaction AviserChaqueDestinataireDeLaDeprogrammation {
+        satisfies [REQ-RAD-015]
+        triggered-by DeprogrammationAAnnoncer
+        effects AviserDUneDeprogrammation
+      }
+      reaction MesurerChaqueMois {
+        satisfies [REQ-RAD-012]
+        triggered-by MesureMensuelleDue
+        effects MesurerCouverture
+      }
+      reaction EffacerLeRadarALaSuppression {
+        satisfies [REQ-RAD-023]
+        triggered-by EffacementCommence
+        effects EffacerDonneesDuRadar
+      }
+
+      agreement RadarEgalEnvie :: "Un film est sous radar si et seulement si c'est une envie ; l'écart admis est le temps de propager l'événement" {
+        satisfies [REQ-RAD-001]
+        participants { Surveillance, SuiviDeFilm }
+        predicate { Surveillance.active = SuiviDeFilm.envieDeVoir }
+        reconciliation RapprochementDesEnvies {
+          trigger schedule "0 4 * * *"
+          detection query
+          compensation { MettreSousRadar, SortirDuRadar }
+          coordination orchestration
+          escalation {
+            step reessayer {
+              when { true }
+              action retry(3)
+            }
+            step prevenir {
+              when { true }
+              action alert "Écart persistant entre les envies et le radar"
+            }
+          }
+        }
+      }
+
+      query FindAlertesNonLues :: "Signalées à l'ouverture de l'application" {
+        satisfies [REQ-RAD-030]
+        reads-from AlerteDeDiffusionRepository
+        fields { utilisateurId : uuid required }
+        returns list<AlerteDeDiffusion>
+      }
+    }
+  }
+}

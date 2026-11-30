@@ -1,0 +1,244 @@
+// Socle compte — exigences système propres aux applications qui proposent des comptes utilisateurs.
+// Réutilisable tel quel : « l'application » désigne l'application qui adopte ce socle.
+// S'ajoute à socle_commun.sysreq (sécurité, traceurs, journaux).
+// Une application l'adopte par une exigence de conformité dans son propre .sysreq, qui précise aussi ses paramètres
+// et ses dérogations (README.md). Le socle ne cite aucune application.
+// Contexte : Compte (CPT).
+// Identifiants réservés, à ne pas attribuer : REQ-CPT-002, 010 et 021.
+
+// -----------------------------------------------------------------------------
+// Connexion — sans mot de passe
+// -----------------------------------------------------------------------------
+
+requirements "Connexion" scoped-to Compte {
+  prd-source "organisation.prd"
+
+  REQ-CPT-007 "Envoi du lien de connexion" : event-driven
+    source "AC-906-01"
+    :: "Connexion sans mot de passe : l'accès à la boîte e-mail prouve l'identité"
+    "Quand un utilisateur demande à se connecter avec une adresse e-mail, l'application doit envoyer
+     à cette adresse un lien de connexion dans un délai d'une minute."
+    priority must
+
+  REQ-CPT-008 "Lien à usage unique" : unwanted
+    depends-on REQ-CPT-007
+    source "AC-906-02"
+    :: "Un lien intercepté ou réutilisé ne doit pas ouvrir le compte (sur le web : REQ-SWB-009 de socle_web.sysreq)"
+    "Si un lien de connexion a déjà servi à confirmer une connexion ou a été émis il y a plus de 15 minutes,
+     alors l'application doit refuser la connexion et proposer l'envoi d'un nouveau lien."
+    priority must
+
+  REQ-CPT-009 "Connexion par lien" : event-driven
+    depends-on REQ-CPT-007, REQ-CPT-020
+    source "AC-906-03, AC-906-06"
+    :: "Inscription et connexion sont un seul et même geste ; ouvrir le lien ne suffit pas
+        (sur le web : REQ-SWB-015 de socle_web.sysreq)"
+    "Quand un utilisateur confirme sa connexion depuis un lien de connexion valide, l'application doit le connecter
+     au compte associé à l'adresse e-mail du lien, en le créant s'il n'existe pas."
+    priority must
+
+  REQ-CPT-011 "Aucun mot de passe" : ubiquitous
+    source "AC-906-04"
+    :: "Pas de mot de passe à retenir, et aucun mot de passe à protéger"
+    "L'application ne doit jamais demander ni conserver de mot de passe pour un compte utilisateur."
+    priority must
+
+  REQ-CPT-018 "Limitation des demandes de lien" : unwanted
+    depends-on REQ-CPT-007
+    source "Risk: Lien de connexion non reçu"
+    :: "Éviter que l'application serve à inonder une boîte e-mail, ce qui dégraderait aussi la délivrabilité ;
+        limite par cible propre à ce point d'entrée (REQ-SEC-015 de socle_commun.sysreq)"
+    "Si plus de 5 liens de connexion ont été demandés pour une même adresse e-mail dans l'heure, alors l'application
+     doit refuser les nouvelles demandes pour cette adresse jusqu'à la fin de cette heure."
+    priority should
+
+  REQ-CPT-020 "Un compte par adresse e-mail" : ubiquitous
+    source "AC-906-03, AC-907-02"
+    :: "Tous les modes de connexion doivent mener au même compte pour une même adresse"
+    "L'application doit associer au plus un compte à une même adresse e-mail, quel que soit le mode de connexion."
+    priority must
+
+  REQ-CPT-012 "Connexion par un fournisseur d'identité" : optional
+    depends-on REQ-CPT-020
+    source "AC-907-01"
+    :: "Inscription en un geste ; l'application déclare les fournisseurs qu'elle propose. Le bouton est un service tiers :
+        il annonce l'acceptation des conditions du fournisseur (REQ-TRC-007 de socle_commun.sysreq, AC-907-04)"
+    "Là où l'application propose un fournisseur d'identité externe, l'application doit connecter l'utilisateur authentifié
+     par ce fournisseur au compte associé à l'adresse e-mail que celui-ci a vérifiée, en le créant s'il n'existe pas."
+    priority should
+
+  REQ-CPT-013 "Données demandées au fournisseur d'identité" : ubiquitous
+    source "AC-907-03"
+    :: "Minimisation des données (RGPD, art. 5)"
+    "L'application doit limiter les autorisations demandées à un fournisseur d'identité à l'adresse e-mail
+     et au nom de l'utilisateur."
+    priority should
+
+  REQ-CPT-014 "Échec du fournisseur d'identité" : unwanted
+    source "US-907"
+    :: "Un refus ou une panne du fournisseur ne doit pas fermer la porte"
+    "Si l'authentification auprès d'un fournisseur d'identité échoue ou est annulée, alors l'application doit proposer
+     la connexion par lien e-mail."
+    priority should
+
+  REQ-CPT-015 "Session durable" : ubiquitous
+    source "AC-908-01"
+    :: "Suivre un lien reçu par e-mail ne doit pas demander de se reconnecter"
+    "L'application doit maintenir un utilisateur connecté sur un appareil pendant au moins 90 jours
+     depuis sa dernière utilisation, sauf déconnexion."
+    priority must
+
+  REQ-CPT-016 "Déconnexion" : event-driven
+    source "AC-908-02"
+    :: "Appareil prêté, perdu ou partagé"
+    "Quand un utilisateur se déconnecte d'un appareil, l'application doit mettre fin à sa session sur cet appareil."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Données personnelles — accès, export, effacement
+// -----------------------------------------------------------------------------
+
+requirements "Données personnelles du compte" scoped-to Compte {
+  prd-source "organisation.prd"
+
+  REQ-CPT-001 "Données personnelles réservées à leur titulaire" : ubiquitous
+    source "Constraint: RGPD"
+    :: "La vérification à chaque requête relève de REQ-SEC-003 de socle_commun.sysreq ; l'accès de l'exploitation
+        aux journaux, de REQ-JRN-007. Un lien d'action n'ouvre que l'action qu'il porte"
+    "L'application ne doit laisser un utilisateur consulter ou modifier des données personnelles que s'il est authentifié
+     et si elles sont les siennes, hors actions proposées par les liens envoyés par e-mail à leur titulaire."
+    priority must
+
+  REQ-CPT-017 "Demande de suppression depuis l'application" : event-driven
+    source "AC-909-01"
+    :: "Exercer son droit à l'effacement sans écrire au support"
+    "Quand un utilisateur confirme dans l'application la suppression de son compte, l'application doit enregistrer
+     la demande et mettre fin à toutes ses sessions."
+    priority must
+
+  REQ-CPT-003 "Effacement à la suppression du compte" : event-driven
+    source "AC-909-02"
+    :: "Droit à l'effacement (RGPD, art. 17), réponse dans un délai d'un mois (art. 12). La décision vient de la demande
+        de l'utilisateur (REQ-CPT-017) ou de l'inactivité (REQ-CPT-005). L'application précise dans son .sysreq
+        les données propres à son métier ; journaux : REQ-JRN-005 et REQ-JRN-010 de socle_commun.sysreq"
+    "Quand la suppression d'un compte est décidée, l'application doit effacer, ou anonymiser de façon irréversible,
+     toutes les données personnelles de l'utilisateur dans tous ses composants dans un délai de 30 jours,
+     hors journal de sécurité."
+    priority must
+
+  REQ-CPT-024 "Connexion pendant la suppression" : complex
+    depends-on REQ-CPT-003, REQ-CPT-009
+    source "AC-909-03"
+    :: "La connexion reste possible jusqu'à l'effacement, mais ne l'annule pas (REQ-CPT-026)"
+    "Tant que la suppression d'un compte est décidée et que ce compte n'est pas effacé, quand son titulaire se connecte,
+     l'application doit l'avertir que son compte est en cours de suppression et lui indiquer la date limite de l'effacement."
+    priority must
+
+  REQ-CPT-025 "Consultation seule pendant la suppression" : state-driven
+    depends-on REQ-CPT-003, REQ-CPT-024
+    source "AC-909-04"
+    :: "Une donnée enregistrée après le passage de l'effacement survivrait au compte. Retirer un consentement,
+        arrêter des envois et exercer ses autres droits restent possibles ; l'application précise ses opérations dans son .sysreq"
+    "Tant que la suppression d'un compte est décidée et que ce compte n'est pas effacé, l'application doit refuser
+     à son titulaire toute opération autre que consulter ou exporter ses données, arrêter des envois d'e-mails,
+     se connecter et se déconnecter."
+    priority must
+
+  REQ-CPT-026 "Suppression définitive" : unwanted
+    depends-on REQ-CPT-003
+    source "AC-909-05"
+    :: "Une partie des données peut déjà être effacée"
+    "Si l'annulation de la suppression d'un compte est demandée une fois cette suppression décidée, alors l'application
+     doit la refuser."
+    priority must
+
+  REQ-CPT-028 "Suppression annoncée comme définitive" : event-driven
+    depends-on REQ-CPT-026
+    source "AC-909-05"
+    :: "Personne ne doit découvrir après coup que la suppression ne s'annule pas"
+    "Quand un utilisateur demande la suppression de son compte, l'application doit l'avertir avant sa confirmation
+     que cette suppression est définitive."
+    priority must
+
+  REQ-CPT-029 "Export proposé avant la suppression" : event-driven
+    depends-on REQ-CPT-004
+    source "AC-909-06"
+    :: "L'effacement commence dès la confirmation : ensuite, il peut ne plus rien rester à exporter"
+    "Quand un utilisateur demande la suppression de son compte, l'application doit lui proposer avant sa confirmation
+     d'exporter ses données."
+    priority should
+
+  REQ-CPT-030 "Export rassemblé avant l'effacement" : unwanted
+    depends-on REQ-CPT-003, REQ-CPT-004
+    source "AC-909-07"
+    :: "Sans cet ordre, un export demandé juste avant la suppression serait vide. Le délai de REQ-CPT-003 ne change pas"
+    "Si un export est en attente quand la suppression d'un compte est décidée, alors l'application doit rassembler les données
+     de cet export avant de commencer l'effacement."
+    priority must
+
+  REQ-CPT-004 "Export des données" : event-driven
+    source "Constraint: RGPD"
+    :: "Droit à la portabilité (RGPD, art. 20)"
+    "Quand un utilisateur demande l'export de ses données, l'application doit lui fournir celles qu'il a fournies
+     dans un format structuré lisible par machine dans un délai de 30 jours."
+    priority should
+
+  REQ-CPT-005 "Compte inactif" : unwanted
+    source "Constraint: RGPD"
+    :: "Limitation de la durée de conservation ; 2 ans recommandés par la CNIL pour un compte en ligne
+        inactif (référentiel « gestion des activités commerciales », délibération n° 2021-131). On compte les actions
+        confirmées et non les e-mails ouverts : savoir qu'un e-mail est ouvert exige un traceur (REQ-TRC-001 de socle_commun.sysreq)"
+    "Si un utilisateur n'a ni utilisé l'application connecté ni confirmé d'action depuis un lien d'un de ses e-mails depuis 2 ans, alors
+     l'application doit supprimer son compte après l'en avoir averti au moins 30 jours à l'avance."
+    priority could
+
+  REQ-CPT-027 "Lien pour garder son compte" : ubiquitous
+    depends-on REQ-CPT-005
+    source "Constraint: RGPD"
+    :: "Celui qui lit ses e-mails sans jamais agir depuis l'un d'eux passe pour inactif ; sur le web, c'est un lien d'action
+        (REQ-SWB-003, REQ-SWB-009 et REQ-SWB-015 de socle_web.sysreq)"
+    "L'application doit inclure dans l'avertissement d'inactivité un lien qui permet à son destinataire de garder son compte
+     sans connexion."
+    priority could
+}
+
+// -----------------------------------------------------------------------------
+// Consentement aux e-mails facultatifs
+// -----------------------------------------------------------------------------
+
+requirements "Consentement aux e-mails" scoped-to Compte {
+  prd-source "organisation.prd"
+
+  REQ-CPT-006 "Recueil du consentement" : event-driven
+    source "Constraint: Consentement aux e-mails facultatifs"
+    :: "Le consentement doit être explicite et prouvable"
+    "Quand un utilisateur accepte de recevoir des e-mails facultatifs, l'application doit enregistrer la date
+     et l'objet de son consentement."
+    priority must
+
+  REQ-CPT-023 "Pas d'e-mail facultatif sans consentement" : state-driven
+    depends-on REQ-CPT-006
+    source "Constraint: Consentement aux e-mails facultatifs"
+    :: "Consentement jamais donné ou retiré. Les e-mails nécessaires au service (lien de connexion, avertissement
+        de suppression) ne sont pas facultatifs ; l'application déclare lesquels le sont"
+    "Tant qu'un utilisateur n'a pas de consentement en vigueur pour un type d'e-mail facultatif, l'application
+     ne doit lui envoyer aucun e-mail de ce type."
+    priority must
+
+  REQ-CPT-019 "Retrait du consentement" : event-driven
+    source "Constraint: Consentement aux e-mails facultatifs"
+    :: "Le retrait doit être prouvable ; l'arrêt des envois relève de REQ-CPT-023"
+    "Quand un utilisateur retire son consentement à des e-mails facultatifs, l'application doit enregistrer
+     la date de ce retrait."
+    priority must
+
+  REQ-CPT-022 "Lien de désinscription" : ubiquitous
+    depends-on REQ-CPT-019
+    source "Constraint: Consentement aux e-mails facultatifs"
+    :: "Le retrait doit être aussi simple que l'accord ; sur le web, c'est un lien d'action
+        (REQ-SWB-003, REQ-SWB-009 et REQ-SWB-015 de socle_web.sysreq)"
+    "L'application doit inclure dans chaque e-mail facultatif un lien qui permet à son destinataire de retirer,
+     sans connexion, son consentement à ce type d'e-mail."
+    priority must
+}

@@ -1,0 +1,92 @@
+// Socle application installée — exigences propres aux applications installées sur l'appareil
+// (application mobile ou de bureau).
+// Réutilisable tel quel : « l'application » désigne l'application installée qui adopte ce socle.
+// S'ajoute à socle_commun.sysreq, qui s'applique aussi aux applications installées : les traceurs y sont
+// des données locales ou des identifiants d'appareil.
+// Une application l'adopte par une exigence de conformité dans son propre .sysreq, qui précise aussi ses paramètres
+// et ses dérogations (README.md). Le socle ne cite aucune application.
+// Contextes : mise à jour (INS-001 et 002), sécurité (INS-003 à 005), accessibilité (INS-006 à 008).
+
+requirements "Mise à jour des applications installées" scoped-to MiseAJourInstallee {
+  prd-source "organisation.prd"
+
+  REQ-INS-001 "Proposition de mise à jour" : event-driven
+    source "Constraint: Mise à jour à chaque déploiement"
+    :: "Une application installée ne se met pas à jour par le cache comme une page web :
+        l'utilisateur doit savoir qu'une nouvelle version existe"
+    "Quand une nouvelle version de l'application est publiée, l'application doit proposer à l'utilisateur
+     de la mettre à jour à sa prochaine ouverture."
+    priority should
+
+  REQ-INS-002 "Version installée incompatible" : unwanted
+    depends-on REQ-INS-001
+    source "Constraint: Mise à jour à chaque déploiement"
+    :: "Une version trop ancienne peut ne plus dialoguer correctement avec le serveur : mieux vaut bloquer
+        clairement que se comporter de façon erronée"
+    "Si la version installée n'est plus compatible avec le serveur, alors l'application doit demander
+     sa mise à jour avant toute autre action."
+    priority should
+}
+
+
+// -----------------------------------------------------------------------------
+// Sécurité des applications installées
+// -----------------------------------------------------------------------------
+// S'ajoute à la sécurité du serveur (socle_commun.sysreq, REQ-SEC) ; l'absence de secret dans
+// l'application distribuée y est déjà exigée (REQ-SEC-012).
+
+requirements "Sécurité des applications installées" scoped-to SecuriteInstallee {
+  prd-source "organisation.prd"
+
+  REQ-INS-003 "Certificats vérifiés" : unwanted
+    source "Constraint: Sécurité"
+    :: "Sur un Wi-Fi public, un faux serveur ne doit pas pouvoir intercepter les échanges"
+    "Si le certificat présenté par un serveur n'est pas valide pour son adresse, alors l'application
+     doit refuser la connexion."
+    priority must
+
+  REQ-INS-004 "Jetons dans le stockage sécurisé" : ubiquitous
+    source "Constraint: Sécurité"
+    :: "Un appareil perdu ou une autre application ne doivent pas permettre de lire les jetons de connexion"
+    "L'application doit conserver ses jetons d'authentification dans le stockage sécurisé du système
+     (trousseau ou équivalent)."
+    priority must
+
+  REQ-INS-005 "Liens d'ouverture vérifiés" : unwanted
+    source "Constraint: Sécurité"
+    :: "Un lien qui ouvre l'application (notification, e-mail, autre application) peut venir de n'importe qui"
+    "Si un lien d'ouverture de l'application demande une action qui modifie des données, alors l'application
+     doit faire vérifier cette action par le serveur avant de l'exécuter."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Accessibilité des applications installées
+// -----------------------------------------------------------------------------
+// S'ajoute à l'accessibilité commune (socle_commun.sysreq, REQ-ACC).
+
+
+requirements "Accessibilité" scoped-to AccessibiliteInstallee {
+  prd-source "organisation.prd"
+
+  REQ-INS-006 "Liseur d'écran du système" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "VoiceOver, TalkBack, Narrateur ou Orca selon le système"
+    "L'application doit être entièrement utilisable avec le liseur d'écran fourni par chaque système
+     sur lequel elle est distribuée."
+    priority must
+
+  REQ-INS-007 "Réglages d'accessibilité du système" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "La taille du texte (REQ-AFF-012), le mode clair ou sombre (REQ-AFF-002) et les animations (REQ-ACC-018)
+        sont traités dans socle_commun.sysreq"
+    "L'application doit appliquer les réglages de contraste renforcé et de texte en gras du système."
+    priority should
+
+  REQ-INS-008 "Commandes alternatives du système" : ubiquitous
+    source "Constraint: Accessibilité"
+    :: "Commande vocale, contacteur"
+    "L'application doit rendre toutes ses fonctions utilisables avec la commande vocale et la commande
+     par contacteur du système, quand il les propose."
+    priority should
+}

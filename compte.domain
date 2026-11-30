@@ -1,0 +1,1434 @@
+// Contexte Compte — comptes sans mot de passe, sessions, consentements et droits RGPD.
+// Réutilisable tel quel : « l'application » désigne l'application qui adopte ce modèle. Il ne cite aucune application.
+// « ContexteDeLApplication » est un nom de remplacement : il désigne chaque contexte de l'application qui adopte ce modèle.
+// Ces contextes sont attendus sur deux événements : LienDEmailSuivi et ComposantEfface.
+// Les autres contextes de l'application consomment les événements publiés ici et lui rendent compte de l'effacement.
+// L'échec d'une précondition sur une commande produit l'événement d'erreur « caused-by » cette commande.
+// Relèvent de l'architecture : jetons, traceur de session, limites de débit génériques, journaux (socle_commun.sysreq).
+
+context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentements et l'exercice de ses droits" {
+  requirements-source "socle_compte.sysreq"
+  map {
+    upstream ContexteDeLApplication : OHS
+    downstream FournisseurDIdentite : ACL
+  }
+
+  // ===========================================================================
+  // Langage partagé par les modules
+  // ===========================================================================
+  module Identite :: "Le compte et sa durée de vie" {
+    exposes { GestionDuCompte }
+    requires { ConservationDesComptes }
+
+    api interface GestionDuCompte {
+      exposes CompteUtilisateur.presenterLaSuppression
+      exposes CompteUtilisateur."Demander la suppression"
+      exposes CompteUtilisateur."Garder son compte"
+      exposes CompteUtilisateur.estModifiable
+    }
+
+    value AdresseEmail :: "Adresse e-mail normalisée, en minuscules et sans espaces" {
+      satisfies [REQ-CPT-020]
+      fields {
+        adresse : string required maxLength(254)
+      }
+      invariants {
+        formeValide :: "Une adresse comporte un nom, une arobase et un domaine" {
+          adresse matches "^[^@ ]+@[^@ ]+$"
+          enforcement rejection
+        }
+      }
+    }
+
+    value IdentiteVerifiee :: "Ce que l'application demande à un fournisseur d'identité, et rien de plus" {
+      satisfies [REQ-CPT-013]
+      fields {
+        adresseEmail : AdresseEmail required
+        nom          : string optional
+      }
+    }
+
+    value PresentationDeLaSuppression :: "Ce que l'utilisateur voit avant de confirmer" {
+      satisfies [REQ-CPT-028, REQ-CPT-029]
+      fields {
+        suppressionDefinitive : boolean required :: "Toujours vrai"
+        exportPropose         : boolean required :: "Toujours vrai"
+        effacementAvantLe     : datetime required
+      }
+    }
+
+    enum MotifDeSuppression {
+      demandeDeLUtilisateur
+      inactivite
+    }
+
+    entity CompteUtilisateur :: "Un utilisateur de l'application, identifié par son adresse e-mail et sans mot de passe" {
+      satisfies [REQ-CPT-011, REQ-CPT-020]
+      identity id : uuid
+      duplicate detection { adresseEmail = adresseEmail }
+      fields {
+        adresseEmail       : AdresseEmail required unique
+        nom                : string optional
+        creeLe             : datetime required immutable
+        derniereActiviteLe : datetime required :: "Dernière utilisation connecté, ou dernière action confirmée depuis un e-mail"
+        avertirInactifLe   : datetime required :: "Dernière activité plus 2 ans, moins 30 jours de préavis"
+        motifDeSuppression : MotifDeSuppression optional
+        effacementAvantLe  : datetime optional :: "Date limite de l'effacement, une fois la suppression décidée"
+      }
+
+      operations {
+        ouvrir(identite: IdentiteVerifiee) : CompteUtilisateur :: "Rend le compte existant de cette adresse, ou en crée un" {
+          satisfies [REQ-CPT-009, REQ-CPT-012, REQ-CPT-020]
+          unsafe idempotent
+          postcondition unSeulCompte { CompteUtilisateurRepository.compterParAdresse(adresse = identite.adresseEmail) = 1 }
+          creates CompteUtilisateur {
+            adresseEmail       = identite.adresseEmail
+            nom                = identite.nom
+            creeLe             = now()
+            derniereActiviteLe = now()
+            avertirInactifLe   = now() + 2 years - 30 days
+          }
+          emits CompteOuvert { compteId = CompteUtilisateur.id }
+        }
+
+        estModifiable() : boolean :: "Un compte en cours de suppression est en consultation seule ; les autres contextes le vérifient avant d'enregistrer une donnée" {
+          satisfies [REQ-CPT-025]
+          safe idempotent
+          returns motifDeSuppression is not defined
+        }
+
+        "Noter une activité" on NoterActivite {
+          satisfies [REQ-CPT-005]
+          unsafe idempotent
+          resolves CompteUtilisateur from noterActivite.compteId
+          sets CompteUtilisateur {
+            derniereActiviteLe = noterActivite.survenueLe
+            avertirInactifLe   = noterActivite.survenueLe + 2 years - 30 days
+          }
+          emits ActiviteNotee { compteId = CompteUtilisateur.id survenueLe = noterActivite.survenueLe }
+        }
+
+        "Avertir d'une inactivité" on AvertirInactivite {
+          satisfies [REQ-CPT-005]
+          unsafe
+          resolves CompteUtilisateur from avertirInactivite.compteId
+          EnvoiDEmails.envoyerAvertissementDInactivite(adresse = CompteUtilisateur.adresseEmail, compteId = CompteUtilisateur.id)
+          emits InactiviteAvertie { compteId = CompteUtilisateur.id avertieLe = now() }
+        }
+
+        "Garder son compte" on GarderCompte :: "Sans connexion, depuis le lien de l'avertissement d'inactivité" {
+          satisfies [REQ-CPT-005, REQ-CPT-027]
+          unsafe
+          resolves CompteUtilisateur from garderCompte.compteId
+          sets CompteUtilisateur {
+            derniereActiviteLe = now()
+            avertirInactifLe   = now() + 2 years - 30 days
+          }
+          emits CompteGarde { compteId = CompteUtilisateur.id gardeLe = now() }
+        }
+
+        presenterLaSuppression() : PresentationDeLaSuppression {
+          satisfies [REQ-CPT-028, REQ-CPT-029]
+          safe idempotent
+        }
+
+        "Demander la suppression" on DemanderSuppression :: "L'utilisateur confirme ce que présente presenterLaSuppression" {
+          satisfies [REQ-CPT-017, REQ-CPT-001, REQ-CPT-028]
+          unsafe idempotent
+          resolves CompteUtilisateur from demanderSuppression.compteId
+          precondition titulaire { demanderSuppression.auteurId = CompteUtilisateur.id }
+            rejects "Seul le titulaire peut demander la suppression de son compte"
+          precondition confirmee { demanderSuppression.caractereDefinitifAccepte = true }
+            rejects "L'utilisateur n'a pas confirmé une suppression annoncée comme définitive"
+          sets CompteUtilisateur { motifDeSuppression = demandeDeLUtilisateur effacementAvantLe = now() + 30 days }
+          emits SuppressionDeCompteDecidee {
+            compteId  = CompteUtilisateur.id
+            motif     = demandeDeLUtilisateur
+            decideeLe = now()
+          }
+        }
+
+        "Supprimer pour inactivité" on SupprimerPourInactivite {
+          satisfies [REQ-CPT-005]
+          unsafe
+          resolves CompteUtilisateur from supprimerPourInactivite.compteId
+          sets CompteUtilisateur { motifDeSuppression = inactivite effacementAvantLe = now() + 30 days }
+          emits SuppressionDeCompteDecidee {
+            compteId  = CompteUtilisateur.id
+            motif     = inactivite
+            decideeLe = now()
+          }
+        }
+
+        "Effacer le compte" on EffacerCompte {
+          satisfies [REQ-CPT-003]
+          unsafe idempotent
+          resolves CompteUtilisateur from effacerCompte.compteId
+          CompteUtilisateurRepository.remove(id = CompteUtilisateur.id)
+          emits CompteEfface { compteId = CompteUtilisateur.id effaceLe = now() }
+        }
+      }
+
+      states {
+        machine VieDuCompte :: "Une suppression décidée ne s'annule pas" {
+          satisfies [REQ-CPT-026]
+          state actif {
+            invariants {
+              sansMotif :: "Un compte actif n'a aucun motif de suppression" {
+                motifDeSuppression is not defined
+                enforcement rejection
+              }
+            }
+          }
+          state averti :: "Inactif, prévenu de sa suppression prochaine"
+          state aEffacer {
+            invariants {
+              motifConnu :: "Une suppression décidée a un motif" {
+                motifDeSuppression is defined
+                enforcement rejection
+              }
+              dateLimiteConnue :: "Une suppression décidée a une date limite, annoncée à qui se connecte" {
+                satisfies [REQ-CPT-024]
+                effacementAvantLe is defined
+                enforcement rejection
+              }
+            }
+          }
+          final efface
+
+          [*]      --> actif    on ouvrir
+          actif    --> actif    on "Noter une activité"
+          actif    --> averti   on "Avertir d'une inactivité" {
+            precondition inactif { avertirInactifLe <= now() } rejects "Le compte a été utilisé récemment"
+          }
+          averti   --> actif    on "Noter une activité"
+          averti   --> actif    on "Garder son compte"
+          actif    --> actif    on "Garder son compte"
+          averti   --> aEffacer on "Supprimer pour inactivité"
+          actif    --> aEffacer on "Demander la suppression"
+          averti   --> aEffacer on "Demander la suppression"
+          aEffacer --> efface   on "Effacer le compte" :: "Demandé par EffacerLeCompteEnDernier, quand tous les composants ont effacé leurs données"
+        }
+      }
+    }
+
+    repository CompteUtilisateurRepository for CompteUtilisateur {
+      described-by ConservationDesComptes
+      store(compte: CompteUtilisateur)
+      getById(id: uuid) : CompteUtilisateur
+      remove(id: uuid)
+      findByAdresseEmail(adresse: AdresseEmail) : CompteUtilisateur
+      compterParAdresse(adresse: AdresseEmail) : int
+      estModifiable(id: uuid) : boolean
+    }
+
+    spi interface ConservationDesComptes {
+      describes CompteUtilisateurRepository
+      store(compte: CompteUtilisateur)
+      getById(id: uuid) : CompteUtilisateur
+      remove(id: uuid)
+      findByAdresseEmail(adresse: AdresseEmail) : CompteUtilisateur
+      compterParAdresse(adresse: AdresseEmail) : int
+      estModifiable(id: uuid) : boolean
+    }
+
+    command NoterActivite {
+      satisfies [REQ-CPT-005]
+      identity commandeId : uuid
+      fields {
+        compteId   : uuid required
+        survenueLe : datetime required
+      }
+    }
+    command AvertirInactivite {
+      satisfies [REQ-CPT-005]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+    command GarderCompte {
+      satisfies [REQ-CPT-027]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+    command DemanderSuppression {
+      satisfies [REQ-CPT-017]
+      identity commandeId : uuid
+      fields {
+        compteId                  : uuid required
+        auteurId                  : uuid required
+        caractereDefinitifAccepte : boolean required
+      }
+    }
+    command SupprimerPourInactivite {
+      satisfies [REQ-CPT-005]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+    command EffacerCompte {
+      satisfies [REQ-CPT-003]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+
+    event CompteOuvert {
+      satisfies [REQ-CPT-009]
+      about CompteUtilisateur
+      caused-by ConnecterUtilisateur
+      fields { compteId : uuid required }
+    }
+    event ActiviteNotee {
+      satisfies [REQ-CPT-005]
+      about CompteUtilisateur
+      caused-by NoterActivite
+      fields {
+        compteId   : uuid required
+        survenueLe : datetime required
+      }
+    }
+    event CompteGarde {
+      satisfies [REQ-CPT-027]
+      about CompteUtilisateur
+      caused-by GarderCompte
+      fields {
+        compteId : uuid required
+        gardeLe  : datetime required
+      }
+    }
+    error event GardeRefusee :: "La suppression est déjà décidée, ou le compte n'existe plus" {
+      satisfies [REQ-CPT-026, REQ-CPT-027]
+      about CompteUtilisateur
+      caused-by GarderCompte
+      fields {
+        compteId : uuid required
+        raison   : string required
+      }
+    }
+    event InactiviteAvertie {
+      satisfies [REQ-CPT-005]
+      about CompteUtilisateur
+      caused-by AvertirInactivite
+      fields {
+        compteId  : uuid required
+        avertieLe : datetime required
+      }
+    }
+    event SuppressionDeCompteDecidee :: "L'effacement commence dès qu'aucun export n'est en attente" {
+      satisfies [REQ-CPT-003, REQ-CPT-017, REQ-CPT-005]
+      about CompteUtilisateur
+      fields {
+        compteId  : uuid required
+        motif     : MotifDeSuppression required
+        decideeLe : datetime required
+      }
+    }
+    event CompteEfface {
+      satisfies [REQ-CPT-003]
+      about CompteUtilisateur
+      caused-by EffacerCompte
+      fields {
+        compteId : uuid required
+        effaceLe : datetime required
+      }
+    }
+    error event SuppressionRefusee {
+      satisfies [REQ-CPT-001]
+      about CompteUtilisateur
+      caused-by DemanderSuppression
+      fields {
+        compteId : uuid required
+        raison   : string required
+      }
+    }
+
+    temporal event CompteDevenuInactif {
+      satisfies [REQ-CPT-005]
+      about CompteUtilisateur
+      instant CompteUtilisateur.avertirInactifLe
+      guard { CompteUtilisateur.avertirInactifLe <= now() }
+      fields { compteId : uuid required }
+    }
+    temporal event PreavisDInactiviteEcoule {
+      satisfies [REQ-CPT-005]
+      about CompteUtilisateur
+      reference InactiviteAvertie
+      offset 30 days
+      guard { CompteUtilisateur.avertirInactifLe <= now() }
+      fields { compteId : uuid required }
+    }
+
+    reaction PrevenirLeCompteInactif {
+      satisfies [REQ-CPT-005]
+      triggered-by CompteDevenuInactif
+      effects AvertirInactivite
+    }
+    reaction SupprimerApresPreavis {
+      satisfies [REQ-CPT-005]
+      triggered-by PreavisDInactiviteEcoule
+      guard { CompteUtilisateur.avertirInactifLe <= now() }
+      effects SupprimerPourInactivite
+    }
+    reaction SuivreLActiviteDesSessions :: "Une activité reporte l'échéance d'inactivité et lève un avertissement" {
+      satisfies [REQ-CPT-005]
+      triggered-by UtilisateurConnecte, SessionUtilisee, LienDEmailSuivi, ConsentementRetire
+      guard { CompteUtilisateur.motifDeSuppression is not defined }
+      effects NoterActivite
+    }
+
+    infrastructure service ServiceDEmails {
+      satisfies [REQ-CPT-007]
+      described-by EnvoiDEmails
+      operations {
+        envoyerLienDeConnexion(adresse: AdresseEmail, demandeId: uuid)
+        envoyerAvertissementDInactivite(adresse: AdresseEmail, compteId: uuid)
+      }
+    }
+    spi interface EnvoiDEmails :: "E-mails nécessaires au service, donc jamais facultatifs" {
+      describes ServiceDEmails
+      envoyerLienDeConnexion(adresse: AdresseEmail, demandeId: uuid) :: "Dans la minute qui suit la demande"
+      envoyerAvertissementDInactivite(adresse: AdresseEmail, compteId: uuid) :: "Avec le lien pour garder son compte"
+    }
+  }
+
+  // ===========================================================================
+  // Connexion et sessions
+  // ===========================================================================
+  module Connexion :: "Entrer dans l'application sans mot de passe" {
+    exposes { SeConnecter }
+    requires { EnvoiDEmails AuthentificationExterne ConservationDesDemandes ConservationDesSessions }
+    depends on { Identite }
+
+    api interface SeConnecter {
+      exposes DemandeDeConnexion."Demander un lien"
+      exposes DemandeDeConnexion."Confirmer la connexion"
+      exposes Session."Se déconnecter"
+    }
+
+    entity DemandeDeConnexion :: "Un lien de connexion à usage unique, envoyé à une adresse e-mail" {
+      satisfies [REQ-CPT-007, REQ-CPT-008]
+      identity id : uuid
+      fields {
+        adresseEmail : AdresseEmail required immutable
+        emiseLe      : datetime required immutable
+        expireLe     : datetime required immutable
+        reprise      : string optional :: "Référence opaque d'une action à reprendre après la connexion, fournie par un autre contexte"
+      }
+
+      operations {
+        "Demander un lien" on DemanderConnexion {
+          satisfies [REQ-CPT-007, REQ-CPT-018]
+          unsafe
+          precondition demandesLimitees {
+            DemandeDeConnexionRepository.compterDepuis(adresse = demanderConnexion.adresseEmail, depuis = now() - 1 hours) < 5
+          } rejects "Trop de liens demandés pour cette adresse dans l'heure"
+          creates DemandeDeConnexion {
+            adresseEmail = demanderConnexion.adresseEmail
+            emiseLe      = now()
+            expireLe     = now() + 15 minutes
+            reprise      = demanderConnexion.reprise
+          }
+          EnvoiDEmails.envoyerLienDeConnexion(adresse = DemandeDeConnexion.adresseEmail, demandeId = DemandeDeConnexion.id)
+          emits LienDeConnexionEnvoye { demandeDeConnexionId = DemandeDeConnexion.id envoyeLe = now() }
+        }
+
+        "Confirmer la connexion" on ConfirmerConnexion :: "Ouvrir le lien ne suffit pas : c'est la confirmation qui le consomme" {
+          satisfies [REQ-CPT-008, REQ-CPT-009]
+          unsafe
+          resolves DemandeDeConnexion from confirmerConnexion.demandeId
+          emits ConnexionConfirmee {
+            demandeDeConnexionId = DemandeDeConnexion.id
+            adresseEmail         = DemandeDeConnexion.adresseEmail
+            appareil             = confirmerConnexion.appareil
+            reprise              = DemandeDeConnexion.reprise
+          }
+        }
+
+        "Périmer le lien" on PerimerLien {
+          satisfies [REQ-CPT-008]
+          unsafe idempotent
+          resolves DemandeDeConnexion from perimerLien.demandeId
+          emits LienPerime { demandeDeConnexionId = DemandeDeConnexion.id }
+        }
+      }
+
+      states {
+        machine VieDuLien {
+          state envoye
+          final confirme
+          final perime
+
+          [*]    --> envoye   on "Demander un lien"
+          envoye --> confirme on "Confirmer la connexion" {
+            precondition nonExpire { now() <= expireLe } rejects "Le lien a expiré, en demander un nouveau"
+          }
+          envoye --> perime   on "Périmer le lien"
+        }
+      }
+
+      invariants {
+        dureeDeVie :: "Un lien vit 15 minutes" {
+          expireLe = emiseLe + 15 minutes
+          enforcement rejection
+        }
+      }
+    }
+
+    entity Session :: "Un utilisateur connecté sur un appareil" {
+      satisfies [REQ-CPT-015, REQ-CPT-016]
+      identity id : uuid
+      fields {
+        compteId              : uuid required immutable
+        appareil              : string required
+        ouverteLe             : datetime required immutable
+        derniereUtilisationLe : datetime required
+        expireLe              : datetime required
+      }
+      references {
+        compte : CompteUtilisateur 1..1
+      }
+
+      operations {
+        ouvrir(compteId: uuid, appareil: string, reprise: string?, effacementAvantLe: datetime?) : Session {
+          satisfies [REQ-CPT-009, REQ-CPT-012, REQ-CPT-015, REQ-CPT-024]
+          unsafe
+          creates Session {
+            compteId              = compteId
+            appareil              = appareil
+            ouverteLe             = now()
+            derniereUtilisationLe = now()
+            expireLe              = now() + 90 days
+          }
+          emits UtilisateurConnecte {
+            compteId          = Session.compteId
+            sessionId         = Session.id
+            reprise           = reprise
+            effacementAvantLe = effacementAvantLe
+          }
+        }
+
+        "Utiliser la session" on UtiliserSession {
+          satisfies [REQ-CPT-015]
+          unsafe idempotent
+          resolves Session from utiliserSession.sessionId
+          sets Session {
+            derniereUtilisationLe = now()
+            expireLe              = now() + 90 days
+          }
+          emits SessionUtilisee { sessionId = Session.id compteId = Session.compteId survenueLe = now() }
+        }
+
+        "Se déconnecter" on SeDeconnecterDUnAppareil {
+          satisfies [REQ-CPT-016]
+          unsafe idempotent
+          resolves Session from seDeconnecterDUnAppareil.sessionId
+          emits SessionFermee { sessionId = Session.id compteId = Session.compteId }
+        }
+
+        "Expirer la session" on ExpirerSession {
+          satisfies [REQ-CPT-015]
+          unsafe idempotent
+          resolves Session from expirerSession.sessionId
+          emits SessionExpiree { sessionId = Session.id compteId = Session.compteId }
+        }
+      }
+
+      states {
+        machine VieDeLaSession {
+          state ouverte
+          final fermee
+          final expiree
+
+          [*]     --> ouverte on ouvrir
+          ouverte --> ouverte on "Utiliser la session" {
+            precondition nonExpiree { now() <= expireLe } rejects "La session a expiré"
+          }
+          ouverte --> fermee  on "Se déconnecter"
+          ouverte --> expiree on "Expirer la session" {
+            precondition inutilisee { expireLe <= now() } rejects "La session a été utilisée entre-temps"
+          }
+        }
+      }
+
+      invariants {
+        dureeMinimale :: "Une session reste ouverte 90 jours après sa dernière utilisation" {
+          expireLe >= derniereUtilisationLe + 90 days
+          enforcement rejection
+        }
+      }
+    }
+
+    domain service EntreeDansLApplication :: "Trouve ou ouvre le compte d'une adresse vérifiée, puis ouvre une session" {
+      satisfies [REQ-CPT-009, REQ-CPT-012, REQ-CPT-014, REQ-CPT-020]
+      calls { AdaptateurDIdentite }
+      operations {
+        "Connecter l'utilisateur" on ConnecterUtilisateur {
+          satisfies [REQ-CPT-009, REQ-CPT-012, REQ-CPT-020]
+          unsafe
+          CompteUtilisateur.ouvrir(identite = connecterUtilisateur.identite)
+          Session.ouvrir(
+            compteId = CompteUtilisateur.id,
+            appareil = connecterUtilisateur.appareil,
+            reprise = connecterUtilisateur.reprise,
+            effacementAvantLe = CompteUtilisateur.effacementAvantLe
+          ) :: "Publie UtilisateurConnecte"
+        }
+        "Proposer la connexion par lien" on ProposerConnexionParLien {
+          satisfies [REQ-CPT-014]
+          unsafe idempotent
+          emits ConnexionParLienProposee { tentativeId = proposerConnexionParLien.tentativeId }
+        }
+        "Fermer toutes les sessions" on FermerToutesLesSessions {
+          satisfies [REQ-CPT-017]
+          unsafe idempotent
+          foreach SessionRepository.findOuvertesByCompteId as session {
+            emits SessionFermee { sessionId = session.id compteId = session.compteId }
+          }
+        }
+      }
+    }
+
+    repository DemandeDeConnexionRepository for DemandeDeConnexion {
+      described-by ConservationDesDemandes
+      store(demande: DemandeDeConnexion)
+      getById(id: uuid) : DemandeDeConnexion
+      remove(id: uuid)
+      compterDepuis(adresse: AdresseEmail, depuis: datetime) : int
+    }
+    spi interface ConservationDesDemandes {
+      describes DemandeDeConnexionRepository
+      store(demande: DemandeDeConnexion)
+      getById(id: uuid) : DemandeDeConnexion
+      remove(id: uuid)
+      compterDepuis(adresse: AdresseEmail, depuis: datetime) : int
+    }
+    repository SessionRepository for Session {
+      described-by ConservationDesSessions
+      store(session: Session)
+      getById(id: uuid) : Session
+      remove(id: uuid)
+      findOuvertesByCompteId(compteId: uuid) : list<Session>
+    }
+    spi interface ConservationDesSessions {
+      describes SessionRepository
+      store(session: Session)
+      getById(id: uuid) : Session
+      remove(id: uuid)
+      findOuvertesByCompteId(compteId: uuid) : list<Session>
+    }
+
+    infrastructure service AdaptateurDIdentite :: "Traduit la réponse d'un fournisseur d'identité" {
+      satisfies [REQ-CPT-012, REQ-CPT-013]
+      described-by AuthentificationExterne
+      operations {
+        verifier(tentativeId: uuid) : IdentiteVerifiee
+      }
+    }
+    spi interface AuthentificationExterne {
+      describes AdaptateurDIdentite
+      verifier(tentativeId: uuid) : IdentiteVerifiee :: "Ne demande que l'adresse e-mail vérifiée et le nom"
+    }
+
+    command DemanderConnexion {
+      satisfies [REQ-CPT-007]
+      identity commandeId : uuid
+      fields {
+        adresseEmail : AdresseEmail required
+        reprise      : string optional
+      }
+    }
+    command ConfirmerConnexion {
+      satisfies [REQ-CPT-009]
+      identity commandeId : uuid
+      fields {
+        demandeId : uuid required
+        appareil  : string required
+      }
+    }
+    command PerimerLien {
+      satisfies [REQ-CPT-008]
+      identity commandeId : uuid
+      fields { demandeId : uuid required }
+    }
+    command ConnecterUtilisateur {
+      satisfies [REQ-CPT-009, REQ-CPT-012]
+      identity commandeId : uuid
+      fields {
+        identite : IdentiteVerifiee required
+        appareil : string required
+        reprise  : string optional
+      }
+    }
+    command UtiliserSession {
+      satisfies [REQ-CPT-015]
+      identity commandeId : uuid
+      fields { sessionId : uuid required }
+    }
+    command SeDeconnecterDUnAppareil {
+      satisfies [REQ-CPT-016]
+      identity commandeId : uuid
+      fields { sessionId : uuid required }
+    }
+    command ExpirerSession {
+      satisfies [REQ-CPT-015]
+      identity commandeId : uuid
+      fields { sessionId : uuid required }
+    }
+    command ProposerConnexionParLien {
+      satisfies [REQ-CPT-014]
+      identity commandeId : uuid
+      fields { tentativeId : uuid required }
+    }
+    command FermerToutesLesSessions {
+      satisfies [REQ-CPT-017]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+
+    event LienDeConnexionEnvoye {
+      satisfies [REQ-CPT-007]
+      about DemandeDeConnexion
+      caused-by DemanderConnexion
+      fields {
+        demandeDeConnexionId : uuid required
+        envoyeLe             : datetime required
+      }
+    }
+    event ConnexionConfirmee {
+      satisfies [REQ-CPT-009]
+      about DemandeDeConnexion
+      caused-by ConfirmerConnexion
+      fields {
+        demandeDeConnexionId : uuid required
+        adresseEmail         : AdresseEmail required
+        appareil             : string required
+        reprise              : string optional
+      }
+    }
+    event LienPerime {
+      satisfies [REQ-CPT-008]
+      about DemandeDeConnexion
+      caused-by PerimerLien
+      fields { demandeDeConnexionId : uuid required }
+    }
+    event UtilisateurConnecte :: "Publié : un contexte peut reprendre une action en attente grâce à la référence de reprise" {
+      satisfies [REQ-CPT-009, REQ-CPT-012, REQ-CPT-024]
+      about Session
+      fields {
+        compteId          : uuid required
+        sessionId         : uuid required
+        reprise           : string optional
+        effacementAvantLe : datetime optional :: "Présente si le compte est en cours de suppression : l'application en avertit l'utilisateur"
+      }
+    }
+    event SessionUtilisee {
+      satisfies [REQ-CPT-015]
+      about Session
+      caused-by UtiliserSession
+      fields {
+        sessionId  : uuid required
+        compteId   : uuid required
+        survenueLe : datetime required
+      }
+    }
+    event SessionFermee {
+      satisfies [REQ-CPT-016, REQ-CPT-017]
+      about Session
+      fields {
+        sessionId : uuid required
+        compteId  : uuid required
+      }
+    }
+    event SessionExpiree {
+      satisfies [REQ-CPT-015]
+      about Session
+      caused-by ExpirerSession
+      fields {
+        sessionId : uuid required
+        compteId  : uuid required
+      }
+    }
+    event ConnexionParLienProposee {
+      satisfies [REQ-CPT-014]
+      caused-by ProposerConnexionParLien
+      fields { tentativeId : uuid required }
+    }
+    error event DemandeDeConnexionRefusee {
+      satisfies [REQ-CPT-018]
+      caused-by DemanderConnexion
+      fields {
+        adresseEmail : AdresseEmail required
+        raison       : string required
+      }
+    }
+    error event LienRefuse :: "L'utilisateur peut demander un nouveau lien" {
+      satisfies [REQ-CPT-008]
+      about DemandeDeConnexion
+      caused-by ConfirmerConnexion
+      fields {
+        demandeDeConnexionId : uuid required
+        raison               : string required
+      }
+    }
+    error event SessionRefusee {
+      satisfies [REQ-CPT-015]
+      about Session
+      caused-by UtiliserSession
+      fields {
+        sessionId : uuid required
+        raison    : string required
+      }
+    }
+
+    external event AuthentificationExterneReussie {
+      satisfies [REQ-CPT-012]
+      from FournisseurDIdentite
+      fields {
+        tentativeId : uuid required
+        identite    : IdentiteVerifiee required
+        appareil    : string required
+        reprise     : string optional
+      }
+    }
+    external event AuthentificationExterneEchouee :: "Refus, annulation ou panne" {
+      satisfies [REQ-CPT-014]
+      from FournisseurDIdentite
+      fields { tentativeId : uuid required }
+    }
+    external event LienDEmailSuivi :: "L'utilisateur a agi depuis un lien d'un de ses e-mails" {
+      satisfies [REQ-CPT-005]
+      from ContexteDeLApplication
+      fields {
+        correlationId : uuid required
+        compteId      : uuid required
+        survenueLe    : datetime required
+      }
+    }
+
+    temporal event DelaiDuLienEcoule {
+      satisfies [REQ-CPT-008]
+      about DemandeDeConnexion
+      instant DemandeDeConnexion.expireLe
+      fields { demandeDeConnexionId : uuid required }
+    }
+    temporal event SessionInutilisee {
+      satisfies [REQ-CPT-015]
+      about Session
+      instant Session.expireLe
+      guard { Session.expireLe <= now() }
+      fields { sessionId : uuid required }
+    }
+
+    reaction ConnecterApresConfirmation {
+      satisfies [REQ-CPT-009, REQ-CPT-012]
+      triggered-by ConnexionConfirmee, AuthentificationExterneReussie
+      effects ConnecterUtilisateur
+    }
+    reaction ProposerLeLienApresEchec {
+      satisfies [REQ-CPT-014]
+      triggered-by AuthentificationExterneEchouee
+      effects ProposerConnexionParLien
+    }
+    reaction PerimerLeLienExpire {
+      satisfies [REQ-CPT-008]
+      triggered-by DelaiDuLienEcoule
+      effects PerimerLien
+    }
+    reaction ExpirerLaSessionInutilisee {
+      satisfies [REQ-CPT-015]
+      triggered-by SessionInutilisee
+      effects ExpirerSession
+    }
+    reaction DeconnecterPartoutALaSuppression :: "À la décision, puis à l'effacement pour les sessions ouvertes entre-temps" {
+      satisfies [REQ-CPT-003, REQ-CPT-017, REQ-CPT-024]
+      triggered-by SuppressionDeCompteDecidee, CompteEfface
+      effects FermerToutesLesSessions
+    }
+  }
+
+  // ===========================================================================
+  // Consentement aux e-mails facultatifs
+  // ===========================================================================
+  module Consentements :: "Accord et retrait, prouvables, par type d'e-mail facultatif" {
+    exposes { GererLesConsentements }
+    requires { ConservationDesConsentements }
+    depends on { Identite }
+
+    api interface GererLesConsentements {
+      exposes Consentement."Donner son consentement"
+      exposes Consentement."Retirer son consentement"
+    }
+
+    value TypeDEmailFacultatif :: "Déclaré par l'application qui envoie ce type d'e-mail" {
+      satisfies [REQ-CPT-023]
+      fields { libelle : string code required maxLength(64) }
+    }
+
+    entity Consentement :: "L'accord d'un utilisateur pour un type d'e-mail facultatif ; un nouvel accord crée une nouvelle preuve" {
+      satisfies [REQ-CPT-006, REQ-CPT-019]
+      identity id : uuid
+      fields {
+        compteId : uuid required immutable
+        type     : TypeDEmailFacultatif required immutable
+        objet    : string required immutable :: "Ce que l'utilisateur a accepté, dans les termes affichés"
+        donneLe  : datetime required immutable
+        retireLe : datetime optional
+      }
+      references {
+        compte : CompteUtilisateur 1..1
+      }
+
+      operations {
+        "Donner son consentement" on DonnerConsentement {
+          satisfies [REQ-CPT-006, REQ-CPT-001, REQ-CPT-025]
+          unsafe
+          precondition titulaire { donnerConsentement.auteurId = donnerConsentement.compteId }
+            rejects "Seul le titulaire peut consentir"
+          precondition compteModifiable { CompteUtilisateurRepository.estModifiable(id = donnerConsentement.compteId) }
+            rejects "Le compte est en cours de suppression"
+          precondition pasDejaDonne {
+            ConsentementRepository.findEnVigueur(compteId = donnerConsentement.compteId, type = donnerConsentement.type) = null
+          } rejects "Un consentement est déjà en vigueur pour ce type d'e-mail"
+          creates Consentement {
+            compteId = donnerConsentement.compteId
+            type     = donnerConsentement.type
+            objet    = donnerConsentement.objet
+            donneLe  = now()
+          }
+          emits ConsentementDonne {
+            consentementId = Consentement.id
+            compteId       = Consentement.compteId
+            type           = Consentement.type
+          }
+        }
+
+        "Retirer son consentement" on RetirerConsentement :: "Depuis l'application, ou sans connexion depuis le lien de désinscription d'un e-mail" {
+          satisfies [REQ-CPT-019, REQ-CPT-022]
+          unsafe idempotent
+          resolves Consentement from retirerConsentement.consentementId
+          sets Consentement { retireLe = now() }
+          emits ConsentementRetire {
+            consentementId = Consentement.id
+            compteId       = Consentement.compteId
+            type           = Consentement.type
+          }
+        }
+
+        autorise(typeDEmail: TypeDEmailFacultatif) : boolean {
+          satisfies [REQ-CPT-023]
+          safe idempotent
+          returns type = typeDEmail and retireLe is not defined
+        }
+      }
+
+      states {
+        machine VieDuConsentement {
+          state enVigueur {
+            invariants {
+              nonRetire :: "Un consentement en vigueur n'a pas été retiré" {
+                retireLe is not defined
+                enforcement rejection
+              }
+            }
+          }
+          final retire
+
+          [*]       --> enVigueur on "Donner son consentement"
+          enVigueur --> retire    on "Retirer son consentement"
+        }
+      }
+    }
+
+    repository ConsentementRepository for Consentement {
+      described-by ConservationDesConsentements
+      store(consentement: Consentement)
+      getById(id: uuid) : Consentement
+      remove(id: uuid)
+      findEnVigueur(compteId: uuid, type: TypeDEmailFacultatif) : Consentement
+      findByCompteId(compteId: uuid) : list<Consentement>
+    }
+    spi interface ConservationDesConsentements {
+      describes ConsentementRepository
+      store(consentement: Consentement)
+      getById(id: uuid) : Consentement
+      remove(id: uuid)
+      findEnVigueur(compteId: uuid, type: TypeDEmailFacultatif) : Consentement
+      findByCompteId(compteId: uuid) : list<Consentement>
+    }
+
+    command DonnerConsentement {
+      satisfies [REQ-CPT-006]
+      identity commandeId : uuid
+      fields {
+        compteId : uuid required
+        auteurId : uuid required
+        type     : TypeDEmailFacultatif required
+        objet    : string required
+      }
+    }
+    command RetirerConsentement {
+      satisfies [REQ-CPT-019, REQ-CPT-022]
+      identity commandeId : uuid
+      fields { consentementId : uuid required }
+    }
+    event ConsentementDonne :: "Publié" {
+      satisfies [REQ-CPT-006]
+      about Consentement
+      caused-by DonnerConsentement
+      fields {
+        consentementId : uuid required
+        compteId       : uuid required
+        type           : TypeDEmailFacultatif required
+      }
+    }
+    event ConsentementRetire :: "Publié" {
+      satisfies [REQ-CPT-019, REQ-CPT-023]
+      about Consentement
+      caused-by RetirerConsentement
+      fields {
+        consentementId : uuid required
+        compteId       : uuid required
+        type           : TypeDEmailFacultatif required
+      }
+    }
+    error event ConsentementRefuse {
+      satisfies [REQ-CPT-006]
+      caused-by DonnerConsentement
+      fields {
+        compteId : uuid required
+        raison   : string required
+      }
+    }
+    query FindConsentements {
+      satisfies [REQ-CPT-001]
+      reads-from ConsentementRepository
+      fields { compteId : uuid required }
+      returns list<Consentement>
+    }
+  }
+
+  // ===========================================================================
+  // Droits RGPD
+  // ===========================================================================
+  module DroitsRgpd :: "Effacement et export, coordonnés avec tous les composants de l'application" {
+    exposes { ExercerSesDroits }
+    requires { CollecteDesDonnees ConservationDesEffacements ConservationDesExports }
+    depends on { Identite }
+
+    api interface ExercerSesDroits {
+      exposes DemandeDExport."Demander l'export"
+    }
+
+    entity Effacement :: "Suivi de l'effacement d'un compte dans chaque composant de l'application" {
+      satisfies [REQ-CPT-003]
+      identity id : uuid
+      duplicate detection { compteId = compteId }
+      fields {
+        compteId           : uuid required immutable
+        decideLe           : datetime required immutable
+        echeance           : datetime required immutable
+        composantsAttendus : set<string> required
+        composantsEffaces  : set<string> required
+        composantsRestants : int required min(0)
+        alerterLe          : datetime required immutable :: "Cinq jours avant l'échéance"
+      }
+
+      operations {
+        "Lancer l'effacement" on LancerEffacement {
+          satisfies [REQ-CPT-003]
+          unsafe idempotent
+          creates Effacement {
+            compteId           = lancerEffacement.compteId
+            decideLe           = lancerEffacement.decideLe
+            echeance           = lancerEffacement.decideLe + 30 days
+            alerterLe          = lancerEffacement.decideLe + 25 days
+            composantsAttendus = CollecteDesDonnees.composants()
+            composantsRestants = size(CollecteDesDonnees.composants())
+          }
+          emits EffacementLance { effacementId = Effacement.id compteId = Effacement.compteId }
+        }
+        "Commencer l'effacement" on CommencerEffacement {
+          satisfies [REQ-CPT-003, REQ-CPT-030]
+          unsafe idempotent
+          resolves Effacement from commencerEffacement.compteId
+          precondition aucunExportEnAttente { DemandeDExportRepository.compterEnAttente(compteId = Effacement.compteId) = 0 }
+            rejects "Un export est en attente, ses données doivent d'abord être rassemblées"
+          emits EffacementCommence {
+            effacementId = Effacement.id
+            compteId     = Effacement.compteId
+            decideeLe    = Effacement.decideLe
+          }
+        }
+        "Noter un composant effacé" on NoterComposantEfface {
+          satisfies [REQ-CPT-003]
+          unsafe idempotent
+          resolves Effacement from noterComposantEfface.compteId
+          sets Effacement {
+            composantsEffaces  = append(Effacement.composantsEffaces, noterComposantEfface.composant)
+            composantsRestants = size(Effacement.composantsAttendus) - size(Effacement.composantsEffaces)
+          }
+          emits ComposantNoteEfface {
+            effacementId       = Effacement.id
+            compteId           = Effacement.compteId
+            composantsRestants = Effacement.composantsRestants
+          }
+        }
+        "Clore l'effacement" on CloreEffacement {
+          satisfies [REQ-CPT-003]
+          unsafe idempotent
+          resolves Effacement from cloreEffacement.compteId
+          emits EffacementTermine { effacementId = Effacement.id compteId = Effacement.compteId }
+        }
+        "Signaler un retard" on SignalerRetardDEffacement {
+          satisfies [REQ-CPT-003]
+          unsafe idempotent
+          resolves Effacement from signalerRetardDEffacement.effacementId
+          emits RetardDEffacementSignale { effacementId = Effacement.id restants = Effacement.composantsRestants }
+        }
+      }
+
+      states {
+        machine SuiviDeLEffacement {
+          state enAttente :: "Un export est peut-être à rassembler avant de commencer"
+          state enCours
+          state enRetard
+          final termine {
+            invariants {
+              toutEfface :: "Un effacement terminé ne laisse aucun composant" {
+                composantsRestants = 0
+                enforcement rejection
+              }
+            }
+          }
+
+          [*]       --> enAttente on "Lancer l'effacement"
+          enAttente --> enCours   on "Commencer l'effacement"
+          enAttente --> enRetard  on "Signaler un retard"
+          enRetard --> enRetard on "Commencer l'effacement"
+          enCours  --> enCours  on "Noter un composant effacé"
+          enRetard --> enRetard on "Noter un composant effacé"
+          enCours  --> enRetard on "Signaler un retard"
+          enCours  --> termine  on "Clore l'effacement" {
+            precondition plusRien { composantsRestants = 0 } rejects "Des composants restent à effacer"
+          }
+          enRetard --> termine  on "Clore l'effacement" {
+            precondition plusRien { composantsRestants = 0 } rejects "Des composants restent à effacer"
+          }
+        }
+      }
+
+      invariants {
+        delaiLegal :: "L'effacement est dû 30 jours après la décision" {
+          echeance = decideLe + 30 days
+          enforcement rejection
+        }
+      }
+    }
+
+    entity DemandeDExport :: "Demande de portabilité d'un utilisateur" {
+      satisfies [REQ-CPT-004]
+      identity id : uuid
+      fields {
+        compteId   : uuid required immutable
+        demandeeLe : datetime required immutable
+        alerterLe  : datetime required immutable :: "Cinq jours avant l'échéance de 30 jours"
+        fournieLe  : datetime optional
+      }
+
+      operations {
+        "Demander l'export" on DemanderExport {
+          satisfies [REQ-CPT-004, REQ-CPT-001]
+          unsafe
+          precondition titulaire { demanderExport.auteurId = demanderExport.compteId }
+            rejects "Seul le titulaire peut exporter ses données"
+          creates DemandeDExport {
+            compteId   = demanderExport.compteId
+            demandeeLe = now()
+            alerterLe  = now() + 25 days
+          }
+          emits ExportDemande { demandeDExportId = DemandeDExport.id compteId = DemandeDExport.compteId }
+        }
+        "Fournir l'export" on FournirExport {
+          satisfies [REQ-CPT-004]
+          unsafe idempotent
+          resolves DemandeDExport from fournirExport.demandeId
+          CollecteDesDonnees.rassembler(compteId = DemandeDExport.compteId)
+          sets DemandeDExport { fournieLe = now() }
+          emits ExportFourni { demandeDExportId = DemandeDExport.id compteId = DemandeDExport.compteId }
+        }
+        "Signaler un export en retard" on SignalerRetardDExport {
+          satisfies [REQ-CPT-004]
+          unsafe idempotent
+          resolves DemandeDExport from signalerRetardDExport.demandeId
+          emits RetardDExportSignale { demandeDExportId = DemandeDExport.id }
+        }
+      }
+
+      states {
+        machine VieDeLExport {
+          state demande
+          state enRetard
+          final fourni {
+            invariants {
+              dateConnue :: "Un export fourni porte sa date" {
+                fournieLe is defined
+                enforcement rejection
+              }
+            }
+          }
+
+          [*]      --> demande  on "Demander l'export"
+          demande  --> fourni   on "Fournir l'export"
+          demande  --> enRetard on "Signaler un export en retard"
+          enRetard --> fourni   on "Fournir l'export"
+        }
+      }
+    }
+
+    repository EffacementRepository for Effacement {
+      described-by ConservationDesEffacements
+      store(effacement: Effacement)
+      getById(id: uuid) : Effacement
+      remove(id: uuid)
+      findByCompteId(compteId: uuid) : Effacement
+    }
+    spi interface ConservationDesEffacements {
+      describes EffacementRepository
+      store(effacement: Effacement)
+      getById(id: uuid) : Effacement
+      remove(id: uuid)
+      findByCompteId(compteId: uuid) : Effacement
+    }
+    repository DemandeDExportRepository for DemandeDExport {
+      described-by ConservationDesExports
+      store(demande: DemandeDExport)
+      getById(id: uuid) : DemandeDExport
+      remove(id: uuid)
+      compterEnAttente(compteId: uuid) : int
+    }
+    spi interface ConservationDesExports {
+      describes DemandeDExportRepository
+      store(demande: DemandeDExport)
+      getById(id: uuid) : DemandeDExport
+      remove(id: uuid)
+      compterEnAttente(compteId: uuid) : int
+    }
+    infrastructure service CollecteurDesDonnees :: "Interroge chaque composant de l'application" {
+      satisfies [REQ-CPT-004]
+      described-by CollecteDesDonnees
+      operations {
+        composants() : set<string>
+        rassembler(compteId: uuid) : string
+      }
+    }
+    spi interface CollecteDesDonnees {
+      describes CollecteurDesDonnees
+      composants() : set<string> :: "Composants qui détiennent des données personnelles"
+      rassembler(compteId: uuid) : string :: "Données fournies par l'utilisateur, dans un format structuré lisible par machine"
+    }
+
+    command LancerEffacement {
+      satisfies [REQ-CPT-003]
+      identity commandeId : uuid
+      fields {
+        compteId : uuid required
+        decideLe : datetime required
+      }
+    }
+    command CommencerEffacement {
+      satisfies [REQ-CPT-003, REQ-CPT-030]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+    command NoterComposantEfface {
+      satisfies [REQ-CPT-003]
+      identity commandeId : uuid
+      fields {
+        compteId  : uuid required
+        composant : string required
+      }
+    }
+    command CloreEffacement {
+      satisfies [REQ-CPT-003]
+      identity commandeId : uuid
+      fields { compteId : uuid required }
+    }
+    command SignalerRetardDEffacement {
+      satisfies [REQ-CPT-003]
+      identity commandeId : uuid
+      fields { effacementId : uuid required }
+    }
+    command DemanderExport {
+      satisfies [REQ-CPT-004]
+      identity commandeId : uuid
+      fields {
+        compteId : uuid required
+        auteurId : uuid required
+      }
+    }
+    command FournirExport {
+      satisfies [REQ-CPT-004]
+      identity commandeId : uuid
+      fields { demandeId : uuid required }
+    }
+    command SignalerRetardDExport {
+      satisfies [REQ-CPT-004]
+      identity commandeId : uuid
+      fields { demandeId : uuid required }
+    }
+
+    event EffacementLance {
+      satisfies [REQ-CPT-003]
+      about Effacement
+      caused-by LancerEffacement
+      fields {
+        effacementId : uuid required
+        compteId     : uuid required
+      }
+    }
+    event EffacementCommence :: "Publié : chaque contexte de l'application efface alors ses données" {
+      satisfies [REQ-CPT-003, REQ-CPT-030]
+      about Effacement
+      caused-by CommencerEffacement
+      fields {
+        effacementId : uuid required
+        compteId     : uuid required
+        decideeLe    : datetime required
+      }
+    }
+    error event EffacementDiffere {
+      satisfies [REQ-CPT-030]
+      about Effacement
+      caused-by CommencerEffacement
+      fields {
+        compteId : uuid required
+        raison   : string required
+      }
+    }
+    event ComposantNoteEfface {
+      satisfies [REQ-CPT-003]
+      about Effacement
+      caused-by NoterComposantEfface
+      fields {
+        effacementId       : uuid required
+        compteId           : uuid required
+        composantsRestants : int required
+      }
+    }
+    event EffacementTermine {
+      satisfies [REQ-CPT-003]
+      about Effacement
+      caused-by CloreEffacement
+      fields {
+        effacementId : uuid required
+        compteId     : uuid required
+      }
+    }
+    event RetardDEffacementSignale :: "Alerte l'équipe d'exploitation avant l'échéance légale" {
+      satisfies [REQ-CPT-003]
+      about Effacement
+      caused-by SignalerRetardDEffacement
+      fields {
+        effacementId : uuid required
+        restants     : int required
+      }
+    }
+    event ExportDemande {
+      satisfies [REQ-CPT-004]
+      about DemandeDExport
+      caused-by DemanderExport
+      fields {
+        demandeDExportId : uuid required
+        compteId         : uuid required
+      }
+    }
+    event ExportFourni {
+      satisfies [REQ-CPT-004]
+      about DemandeDExport
+      caused-by FournirExport
+      fields {
+        demandeDExportId : uuid required
+        compteId         : uuid required
+      }
+    }
+    event RetardDExportSignale {
+      satisfies [REQ-CPT-004]
+      about DemandeDExport
+      caused-by SignalerRetardDExport
+      fields { demandeDExportId : uuid required }
+    }
+    error event ExportRefuse {
+      satisfies [REQ-CPT-001]
+      caused-by DemanderExport
+      fields {
+        compteId : uuid required
+        raison   : string required
+      }
+    }
+    external event ComposantEfface :: "Un composant a effacé ou anonymisé les données du compte" {
+      satisfies [REQ-CPT-003]
+      from ContexteDeLApplication
+      fields {
+        correlationId : uuid required
+        compteId      : uuid required
+        composant     : string required
+      }
+    }
+
+    temporal event EcheanceDEffacementProche {
+      satisfies [REQ-CPT-003]
+      about Effacement
+      instant Effacement.alerterLe
+      guard { Effacement.composantsRestants > 0 }
+      fields { effacementId : uuid required }
+    }
+    temporal event EcheanceDExportProche {
+      satisfies [REQ-CPT-004]
+      about DemandeDExport
+      instant DemandeDExport.alerterLe
+      guard { DemandeDExport.fournieLe is not defined }
+      fields { demandeDExportId : uuid required }
+    }
+
+    reaction LancerLEffacementALaSuppression {
+      satisfies [REQ-CPT-003]
+      triggered-by SuppressionDeCompteDecidee
+      effects LancerEffacement
+    }
+    reaction CommencerLEffacement :: "Tout de suite, ou dès que l'export en attente est fourni" {
+      satisfies [REQ-CPT-003, REQ-CPT-030]
+      triggered-by EffacementLance, ExportFourni
+      guard { CompteUtilisateur.motifDeSuppression is defined }
+      effects CommencerEffacement
+    }
+    reaction NoterLEffacementDUnComposant {
+      satisfies [REQ-CPT-003]
+      triggered-by ComposantEfface
+      effects NoterComposantEfface
+    }
+    reaction CloreQuandToutEstEfface {
+      satisfies [REQ-CPT-003]
+      triggered-by ComposantNoteEfface
+      guard { Effacement.composantsRestants = 0 }
+      effects CloreEffacement
+    }
+    reaction EffacerLeCompteEnDernier {
+      satisfies [REQ-CPT-003]
+      triggered-by EffacementTermine
+      effects EffacerCompte
+    }
+    reaction SignalerLEffacementEnRetard {
+      satisfies [REQ-CPT-003]
+      triggered-by EcheanceDEffacementProche
+      effects SignalerRetardDEffacement
+    }
+    reaction FournirLExportDemande {
+      satisfies [REQ-CPT-004]
+      triggered-by ExportDemande
+      effects FournirExport
+    }
+    reaction SignalerLExportEnRetard {
+      satisfies [REQ-CPT-004]
+      triggered-by EcheanceDExportProche
+      effects SignalerRetardDExport
+    }
+  }
+}

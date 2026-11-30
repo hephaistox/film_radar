@@ -19,11 +19,27 @@ Dans son propre `.sysreq`, l'application :
 2. fixe ses paramètres : pages principales (REQ-SOB-005), limites de taille, de durée, de débit et capacité par point d'entrée (REQ-SEC-006 à 008, 015, 016), seuils d'alerte de sécurité (REQ-JRN-011), liste des exploitants (REQ-SEC-020), limites de reprise des appels (REQ-EXP-006), fournisseurs d'identité et types d'e-mails facultatifs (REQ-CPT-012, REQ-CPT-023), langue par défaut, valeurs des informations légales ;
 3. déclare chaque dérogation par une exigence qui nomme l'exigence du socle et en donne la raison.
 
-## Versions
+## Évoluer
 
-- Exigence ajoutée, durcie ou retirée : version majeure, car une application conforme peut cesser de l'être.
-- Précision compatible : version mineure. Reformulation sans effet : version corrective.
+- Le socle n'a ni version ni étiquette : sa branche `main` fait foi.
+- Il se modifie dans son propre dépôt, jamais depuis une application.
+- Chaque application récupère `main` quand elle le décide, et relit ce qui a changé avant de l'accepter :
+  une exigence ajoutée, durcie ou retirée peut la rendre non conforme.
 - Un identifiant n'est jamais réutilisé. Ceux d'`organisation.prd` commencent à 901.
+
+Une application intègre le socle dans son dossier `socle/`. La première fois :
+
+```sh
+git subtree add --prefix=socle <adresse du dépôt du socle> main --squash
+```
+
+Ensuite, sans modification en cours :
+
+```sh
+git subtree pull --prefix=socle <adresse du dépôt du socle> main --squash
+```
+
+Ne pas utiliser `git subtree push` : il peut apporter ici l'historique de l'application.
 
 ## Vérifier
 

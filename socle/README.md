@@ -16,7 +16,7 @@ Politiques et exigences communes à toutes les applications, sans référence à
 Dans son propre `.sysreq`, l'application :
 
 1. déclare une exigence de conformité à chaque socle qui la concerne ;
-2. fixe ses paramètres : pages principales (REQ-SOB-005), limites de taille, de durée, de débit et capacité par point d'entrée (REQ-SEC-006 à 008, 015, 016), seuils d'alerte de sécurité (REQ-JRN-011), fournisseurs d'identité et types d'e-mails facultatifs (REQ-CPT-012, REQ-CPT-023), langue par défaut, valeurs des informations légales ;
+2. fixe ses paramètres : pages principales (REQ-SOB-005), limites de taille, de durée, de débit et capacité par point d'entrée (REQ-SEC-006 à 008, 015, 016), seuils d'alerte de sécurité (REQ-JRN-011), liste des exploitants (REQ-SEC-020), limites de reprise des appels (REQ-EXP-006), fournisseurs d'identité et types d'e-mails facultatifs (REQ-CPT-012, REQ-CPT-023), langue par défaut, valeurs des informations légales ;
 3. déclare chaque dérogation par une exigence qui nomme l'exigence du socle et en donne la raison.
 
 ## Versions

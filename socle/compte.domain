@@ -5,7 +5,7 @@
 // Les autres contextes de l'application consomment les événements publiés ici et lui rendent compte de l'effacement.
 // Les exigences viennent de socle_compte.sysreq, sauf REQ-LEG-007 qui vient de socle_commun.sysreq.
 // L'échec d'une précondition sur une commande produit l'événement d'erreur « caused-by » cette commande.
-// Relèvent de l'architecture : rejeu des effacements après une restauration (REQ-CPT-032), jetons, traceur de session, limites de débit génériques, journaux (socle_commun.sysreq).
+// Relèvent de l'architecture : fermeture du service pendant une restauration (REQ-CPT-032), jetons, traceur de session, limites de débit génériques, journaux (socle_commun.sysreq).
 
 context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentements, son information et l'exercice de ses droits" {
   requirements-source "socle_compte.sysreq"
@@ -161,6 +161,21 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
           }
         }
 
+        "Rétablir la suppression" on RetablirSuppression :: "Une sauvegarde a ramené un compte dont la suppression était décidée" {
+          satisfies [REQ-CPT-032]
+          unsafe idempotent
+          resolves CompteUtilisateur from retablirSuppression.compteId
+          sets CompteUtilisateur {
+            motifDeSuppression = retablirSuppression.motif
+            effacementAvantLe  = retablirSuppression.decideLe + 30 days
+          }
+          emits SuppressionDeCompteDecidee {
+            compteId  = CompteUtilisateur.id
+            motif     = retablirSuppression.motif
+            decideeLe = retablirSuppression.decideLe
+          }
+        }
+
         "Effacer le compte" on EffacerCompte {
           satisfies [REQ-CPT-003]
           unsafe idempotent
@@ -208,6 +223,9 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
           averti   --> aEffacer on "Supprimer pour inactivité"
           actif    --> aEffacer on "Demander la suppression"
           averti   --> aEffacer on "Demander la suppression"
+          actif    --> aEffacer on "Rétablir la suppression"
+          averti   --> aEffacer on "Rétablir la suppression"
+          aEffacer --> aEffacer on "Rétablir la suppression"
           aEffacer --> efface   on "Effacer le compte" :: "Demandé par EffacerLeCompteEnDernier, quand tous les composants ont effacé leurs données"
         }
       }
@@ -267,6 +285,15 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       identity commandeId : uuid
       fields { compteId : uuid required }
     }
+    command RetablirSuppression {
+      satisfies [REQ-CPT-032]
+      identity commandeId : uuid
+      fields {
+        compteId : uuid required
+        motif    : MotifDeSuppression required
+        decideLe : datetime required
+      }
+    }
     command EffacerCompte {
       satisfies [REQ-CPT-003]
       identity commandeId : uuid
@@ -316,7 +343,7 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       }
     }
     event SuppressionDeCompteDecidee :: "L'effacement commence dès qu'aucun export n'est en attente" {
-      satisfies [REQ-CPT-003, REQ-CPT-017, REQ-CPT-005]
+      satisfies [REQ-CPT-003, REQ-CPT-017, REQ-CPT-005, REQ-CPT-032]
       about CompteUtilisateur
       fields {
         compteId  : uuid required
@@ -378,19 +405,21 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
     }
 
     infrastructure service ServiceDEmails {
-      satisfies [REQ-CPT-007, REQ-CPT-005, REQ-LEG-007]
+      satisfies [REQ-CPT-007, REQ-CPT-005, REQ-CPT-033, REQ-LEG-007]
       described-by EnvoiDEmails
       operations {
         envoyerLienDeConnexion(adresse: AdresseEmail, demandeId: uuid)
         envoyerAvertissementDInactivite(adresse: AdresseEmail, compteId: uuid)
         envoyerChangementDePolitique(adresse: AdresseEmail, changementId: uuid)
+        envoyerLienDExport(adresse: AdresseEmail, demandeId: uuid)
       }
     }
-    spi interface EnvoiDEmails :: "E-mails nécessaires au service, donc jamais facultatifs" {
+    spi interface EnvoiDEmails :: "E-mails nécessaires au service, donc jamais facultatifs ; déposés puis expédiés par lots" {
       describes ServiceDEmails
       envoyerLienDeConnexion(adresse: AdresseEmail, demandeId: uuid) :: "Dans la minute qui suit la demande"
       envoyerAvertissementDInactivite(adresse: AdresseEmail, compteId: uuid) :: "Avec le lien pour garder son compte"
       envoyerChangementDePolitique(adresse: AdresseEmail, changementId: uuid) :: "Le résumé et le lien vers la politique, sans rien à accepter"
+      envoyerLienDExport(adresse: AdresseEmail, demandeId: uuid) :: "Valable 7 jours, que le compte existe encore ou non"
     }
   }
 
@@ -1328,11 +1357,12 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
   // ===========================================================================
   module DroitsRgpd :: "Effacement et export, coordonnés avec tous les composants de l'application" {
     exposes { ExercerSesDroits }
-    requires { CollecteDesDonnees ConservationDesEffacements ConservationDesExports }
+    requires { EnvoiDEmails CollecteDesDonnees RegistreDesEffacements ConservationDesEffacements ConservationDesExports }
     depends on { Identite }
 
     api interface ExercerSesDroits {
       exposes DemandeDExport."Demander l'export"
+      exposes DemandeDExport.telecharger
     }
 
     entity Effacement :: "Suivi de l'effacement d'un compte dans chaque composant de l'application" {
@@ -1353,8 +1383,13 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
 
       operations {
         "Lancer l'effacement" on LancerEffacement {
-          satisfies [REQ-CPT-003]
+          satisfies [REQ-CPT-003, REQ-CPT-032]
           unsafe idempotent
+          RegistreDesEffacements.inscrire(
+            compteId = lancerEffacement.compteId,
+            motif = lancerEffacement.motif,
+            decideLe = lancerEffacement.decideLe
+          )
           creates Effacement {
             compteId           = lancerEffacement.compteId
             decideLe           = lancerEffacement.decideLe
@@ -1402,6 +1437,7 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
           satisfies [REQ-CPT-031]
           unsafe idempotent
           resolves Effacement from oublierCompteEfface.effacementId
+          RegistreDesEffacements.retirer(compteId = Effacement.compteId)
           sets Effacement { compteId = null }
           emits CompteOublie { effacementId = Effacement.id }
         }
@@ -1465,10 +1501,13 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       satisfies [REQ-CPT-004]
       identity id : uuid
       fields {
-        compteId   : uuid required immutable
-        demandeeLe : datetime required immutable
-        alerterLe  : datetime required immutable :: "Cinq jours avant l'échéance de 30 jours"
-        fournieLe  : datetime optional
+        compteId     : uuid required immutable
+        adresseEmail : AdresseEmail required immutable :: "Où remettre l'export, même si le compte est effacé entre-temps"
+        demandeeLe   : datetime required immutable
+        alerterLe    : datetime required immutable :: "Cinq jours avant l'échéance de 30 jours"
+        contenu      : string optional
+        fournieLe    : datetime optional
+        supprimerLe  : datetime optional
       }
 
       operations {
@@ -1477,20 +1516,38 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
           unsafe
           precondition titulaire { demanderExport.auteurId = demanderExport.compteId }
             rejects "Seul le titulaire peut exporter ses données"
+          resolves CompteUtilisateur from demanderExport.compteId
           creates DemandeDExport {
-            compteId   = demanderExport.compteId
-            demandeeLe = now()
-            alerterLe  = now() + 25 days
+            compteId     = demanderExport.compteId
+            adresseEmail = CompteUtilisateur.adresseEmail
+            demandeeLe   = now()
+            alerterLe    = now() + 25 days
           }
           emits ExportDemande { demandeDExportId = DemandeDExport.id compteId = DemandeDExport.compteId }
         }
         "Fournir l'export" on FournirExport {
-          satisfies [REQ-CPT-004]
+          satisfies [REQ-CPT-004, REQ-CPT-033]
           unsafe idempotent
           resolves DemandeDExport from fournirExport.demandeId
-          CollecteDesDonnees.rassembler(compteId = DemandeDExport.compteId)
-          sets DemandeDExport { fournieLe = now() }
+          sets DemandeDExport {
+            contenu     = CollecteDesDonnees.rassembler(compteId = DemandeDExport.compteId)
+            fournieLe   = now()
+            supprimerLe = now() + 7 days
+          }
+          EnvoiDEmails.envoyerLienDExport(adresse = DemandeDExport.adresseEmail, demandeId = DemandeDExport.id)
           emits ExportFourni { demandeDExportId = DemandeDExport.id compteId = DemandeDExport.compteId }
+        }
+        telecharger() : string :: "Depuis le lien reçu, sans connexion" {
+          satisfies [REQ-CPT-033]
+          safe idempotent
+          returns contenu
+        }
+        "Supprimer l'export" on SupprimerExport {
+          satisfies [REQ-CPT-034]
+          unsafe idempotent
+          resolves DemandeDExport from supprimerExport.demandeId
+          DemandeDExportRepository.remove(id = DemandeDExport.id)
+          emits ExportSupprime { demandeDExportId = DemandeDExport.id }
         }
         "Signaler un export en retard" on SignalerRetardDExport {
           satisfies [REQ-CPT-004]
@@ -1504,30 +1561,74 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
         machine VieDeLExport {
           state demande
           state enRetard
-          final fourni {
+          state fourni {
             invariants {
-              dateConnue :: "Un export fourni porte sa date" {
-                fournieLe is defined
+              dateConnue :: "Un export fourni porte sa date et celle de sa suppression" {
+                fournieLe is defined and supprimerLe is defined
                 enforcement rejection
               }
             }
           }
+          final supprime
 
           [*]      --> demande  on "Demander l'export"
           demande  --> fourni   on "Fournir l'export"
           demande  --> enRetard on "Signaler un export en retard"
           enRetard --> fourni   on "Fournir l'export"
+          fourni   --> supprime on "Supprimer l'export"
         }
       }
     }
 
-    domain service EffacementDesExports {
+    value SuppressionInscrite :: "Une suppression décidée, telle qu'inscrite au registre" {
+      satisfies [REQ-CPT-032]
+      fields {
+        compteId : uuid required
+        motif    : MotifDeSuppression required
+        decideLe : datetime required
+      }
+    }
+
+    infrastructure service RegistreDesSuppressions :: "Gardé hors des sauvegardes : il survit à leur restauration" {
+      satisfies [REQ-CPT-032]
+      described-by RegistreDesEffacements
+      operations {
+        inscrire(compteId: uuid, motif: MotifDeSuppression, decideLe: datetime)
+        retirer(compteId: uuid)
+        inscriptions() : list<SuppressionInscrite>
+      }
+    }
+    spi interface RegistreDesEffacements {
+      describes RegistreDesSuppressions
+      inscrire(compteId: uuid, motif: MotifDeSuppression, decideLe: datetime)
+      retirer(compteId: uuid)
+      inscriptions() : list<SuppressionInscrite>
+    }
+
+    domain service RejeuDesEffacements :: "Après la restauration d'une sauvegarde, avant de rouvrir le service" {
+      satisfies [REQ-CPT-032]
+      operations {
+        "Rejouer les effacements" on RejouerEffacements {
+          satisfies [REQ-CPT-032]
+          unsafe idempotent
+          foreach RegistreDesEffacements.inscriptions as suppression {
+            emits SuppressionARetablir {
+              compteId = suppression.compteId
+              motif    = suppression.motif
+              decideLe = suppression.decideLe
+            }
+          }
+        }
+      }
+    }
+
+    domain service EffacementDesExports :: "Les exports remis se suppriment d'eux-mêmes" {
       satisfies [REQ-CPT-003]
       operations {
         "Effacer les exports" on EffacerExports {
           satisfies [REQ-CPT-003]
           unsafe idempotent
-          DemandeDExportRepository.removeByCompteId(compteId = effacerExports.compteId)
+          DemandeDExportRepository.removeNonFournisByCompteId(compteId = effacerExports.compteId)
           emits ExportsEffaces { compteId = effacerExports.compteId }
         }
       }
@@ -1539,7 +1640,6 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       getById(id: uuid) : Effacement
       remove(id: uuid)
       findByCompteId(compteId: uuid) : Effacement
-      findARejouer() : list<Effacement>
     }
     spi interface ConservationDesEffacements {
       describes EffacementRepository
@@ -1547,7 +1647,6 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       getById(id: uuid) : Effacement
       remove(id: uuid)
       findByCompteId(compteId: uuid) : Effacement
-      findARejouer() : list<Effacement> :: "Ceux dont le compte n'est pas encore oublié"
     }
     repository DemandeDExportRepository for DemandeDExport {
       described-by ConservationDesExports
@@ -1555,7 +1654,7 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       getById(id: uuid) : DemandeDExport
       remove(id: uuid)
       compterEnAttente(compteId: uuid) : int
-      removeByCompteId(compteId: uuid)
+      removeNonFournisByCompteId(compteId: uuid)
     }
     spi interface ConservationDesExports {
       describes DemandeDExportRepository
@@ -1563,7 +1662,7 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       getById(id: uuid) : DemandeDExport
       remove(id: uuid)
       compterEnAttente(compteId: uuid) : int
-      removeByCompteId(compteId: uuid)
+      removeNonFournisByCompteId(compteId: uuid)
     }
     infrastructure service CollecteurDesDonnees :: "Interroge chaque composant de l'application" {
       satisfies [REQ-CPT-004]
@@ -1584,8 +1683,14 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       identity commandeId : uuid
       fields {
         compteId : uuid required
+        motif    : MotifDeSuppression required
         decideLe : datetime required
       }
+    }
+    command RejouerEffacements {
+      satisfies [REQ-CPT-032]
+      identity commandeId : uuid
+      fields { restaureeLe : datetime required }
     }
     command CommencerEffacement {
       satisfies [REQ-CPT-003, REQ-CPT-030]
@@ -1630,6 +1735,11 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
     }
     command FournirExport {
       satisfies [REQ-CPT-004]
+      identity commandeId : uuid
+      fields { demandeId : uuid required }
+    }
+    command SupprimerExport {
+      satisfies [REQ-CPT-034]
       identity commandeId : uuid
       fields { demandeId : uuid required }
     }
@@ -1724,6 +1834,21 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
         compteId         : uuid required
       }
     }
+    event ExportSupprime {
+      satisfies [REQ-CPT-034]
+      about DemandeDExport
+      caused-by SupprimerExport
+      fields { demandeDExportId : uuid required }
+    }
+    event SuppressionARetablir {
+      satisfies [REQ-CPT-032]
+      caused-by RejouerEffacements
+      fields {
+        compteId : uuid required
+        motif    : MotifDeSuppression required
+        decideLe : datetime required
+      }
+    }
     event RetardDExportSignale {
       satisfies [REQ-CPT-004]
       about DemandeDExport
@@ -1761,6 +1886,12 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       reference EffacementTermine
       offset 30 days
       fields { effacementId : uuid required }
+    }
+    temporal event ExportASupprimer {
+      satisfies [REQ-CPT-034]
+      about DemandeDExport
+      instant DemandeDExport.supprimerLe
+      fields { demandeDExportId : uuid required }
     }
     temporal event EcheanceDExportProche {
       satisfies [REQ-CPT-004]
@@ -1816,6 +1947,16 @@ context Compte (cpt) :: "Identité d'un utilisateur, ses sessions, ses consentem
       satisfies [REQ-CPT-004]
       triggered-by ExportDemande
       effects FournirExport
+    }
+    reaction SupprimerLExportRemis {
+      satisfies [REQ-CPT-034]
+      triggered-by ExportASupprimer
+      effects SupprimerExport
+    }
+    reaction RetablirLaSuppressionInscrite {
+      satisfies [REQ-CPT-032]
+      triggered-by SuppressionARetablir
+      effects RetablirSuppression
     }
     reaction SignalerLExportEnRetard {
       satisfies [REQ-CPT-004]

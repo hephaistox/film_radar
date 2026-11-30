@@ -124,7 +124,7 @@ requirements "Données personnelles du compte" scoped-to Compte {
         les données propres à son métier ; journaux : REQ-JRN-005 et REQ-JRN-010 de socle_commun.sysreq"
     "Quand la suppression d'un compte est décidée, l'application doit effacer, ou anonymiser de façon irréversible,
      toutes les données personnelles de l'utilisateur dans tous ses composants dans un délai de 30 jours,
-     hors journal de sécurité et suivi de l'effacement (REQ-CPT-031)."
+     hors journal de sécurité, suivi de l'effacement (REQ-CPT-031) et export remis (REQ-CPT-033)."
     priority must
 
   REQ-CPT-024 "Connexion pendant la suppression" : complex
@@ -175,6 +175,22 @@ requirements "Données personnelles du compte" scoped-to Compte {
     :: "Sans cet ordre, un export demandé juste avant la suppression serait vide. Le délai de REQ-CPT-003 ne change pas"
     "Si un export est en attente quand la suppression d'un compte est décidée, alors l'application doit rassembler les données
      de cet export avant de commencer l'effacement."
+    priority must
+
+  REQ-CPT-033 "Remise de l'export" : event-driven
+    depends-on REQ-CPT-004, REQ-CPT-030
+    source "AC-909-08"
+    :: "L'effacement du compte peut suivre de peu l'export : le lien ne dépend donc ni du compte ni d'une session.
+        Ce qu'il ouvre est une page qui propose le téléchargement (REQ-SWB-015 de socle_web.sysreq)"
+    "Quand un export est prêt, l'application doit envoyer par e-mail à son demandeur un lien qui permet de le télécharger
+     pendant 7 jours, que son compte existe encore ou non."
+    priority must
+
+  REQ-CPT-034 "Suppression de l'export" : event-driven
+    depends-on REQ-CPT-033
+    source "Constraint: RGPD"
+    :: "Un export est une copie complète des données : il ne doit pas survivre à son usage"
+    "Quand 7 jours se sont écoulés depuis qu'un export est prêt, l'application doit le supprimer."
     priority must
 
   REQ-CPT-031 "Suivi d'effacement sans donnée personnelle" : event-driven

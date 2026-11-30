@@ -62,11 +62,18 @@ requirements "Recherche de film" scoped-to Catalogue {
   REQ-CAT-007 "Catalogue de films indisponible" : unwanted
     depends-on REQ-CAT-001
     source "Open question: Source du catalogue de films"
-    :: "Une panne du catalogue externe ne doit pas bloquer l'accès aux films déjà notés"
-    "Si le catalogue de films ne répond pas, alors FilmRadar doit fonctionner sur les derniers résultats
-    obtenus pour la même requête sinon indiquer que la recherche
-    est momentanément indisponible tout en laissant accessibles les listes de l'utilisateur."
+    :: "La recherche et les fiches lisent les films déjà intégrés (REQ-CAT-014) : une panne retarde seulement les nouveautés"
+    "Si le catalogue externe ne répond pas, alors FilmRadar doit continuer à rechercher et à afficher les films déjà intégrés."
     priority should
+
+  REQ-CAT-014 "Intégration du catalogue" : ubiquitous
+    depends-on REQ-EXP-007
+    source "Open question: Source du catalogue de films"
+    :: "Par lots, hors des requêtes : la recherche ne dépend pas de la réponse du catalogue externe, et une affiche n'est jamais
+        demandée au moment de l'afficher. La licence doit permettre de conserver les fiches (REQ-EXP-002 de socle/socle_commun.sysreq)"
+    "FilmRadar doit intégrer au moins une fois par 24 heures les films nouveaux ou modifiés du catalogue externe,
+     affiches comprises."
+    priority must
 
   REQ-CAT-008 "Ordre des résultats de recherche" : event-driven
     depends-on REQ-CAT-001

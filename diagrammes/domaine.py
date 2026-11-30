@@ -99,7 +99,7 @@ def ctx(x,y,w,h,name,kind,lines,core=False):
 def ext(x,y,w,t):
     return f'<rect x="{x}" y="{y}" width="{w}" height="44" rx="22" fill="none" stroke="{D}" stroke-dasharray="4 4"/>'+txt(x+w/2,y+27,t,15,S,'middle',400,False)
 b=ext(40,16,180,'Catalogue externe')+ext(930,16,220,'Source des programmes TV')+ext(40,672,180,'Google')
-b+=path('M120 60V168')+lab(130,118,'fiches',anchor='start')
+b+=path('M120 60V168')+lab(130,110,'fiches,','chaque nuit',anchor='start')
 b+=path('M1060 60V168')+lab(1070,118,'annonces',anchor='start')
 b+=path('M260 170V100H900V168')+lab(580,92,'films à reconnaître dans les programmes')
 b+=path('M320 235H438')+lab(380,208,'titre,','affiche')
@@ -111,14 +111,14 @@ b+=path('M660 340V518',D)+lab(670,440,'listes effacées',anchor='start',fill=S)
 b+=path('M960 520V342')+lab(950,440,'consentements,','effacement',anchor='end')
 b+=path('M1080 340V518',D)+lab(1090,432,'activité,','données','effacées',anchor='start')
 b+=path('M130 672V632')+lab(230,699,'identité vérifiée',anchor='start')
-b+=ctx(40,170,280,170,'Catalogue','générique',['Film (lecture seule)','RechercheDeFilms','DiffusionsDuFilm (copie)'])
+b+=ctx(40,170,280,170,'Catalogue','générique',['Film (lecture seule)','RechercheDeFilms','IntegrationDuCatalogue'])
 b+=ctx(440,170,280,170,'MesFilms','de soutien',['SuiviDeFilm','DemandeDeMarquage','ClassementDesListes'])
 b+=ctx(840,170,320,170,'Radar','cœur',['Diffusion','Surveillance','AlerteDeDiffusion (agrégat)','PreferencesDAlerte'],True)
 b+=ctx(40,520,1120,110,'Compte','générique, dans le socle',['CompteUtilisateur   ·   Session   ·   Consentement   ·   Effacement   ·   DemandeDExport   ·   ChangementDePolitique'])
 b=b.replace('   ·   ',', ')
 carte=svg(1200,730,b,'Carte des quatre contextes et de leurs échanges',900)
 exiger(CONTEXTES==['Catalogue','MesFilms','Radar','Compte'],f'les contextes ont changé : {CONTEXTES}')
-for n in ['Film','RechercheDeFilms','DiffusionsDuFilm','SuiviDeFilm','DemandeDeMarquage','ClassementDesListes','Diffusion','Surveillance','AlerteDeDiffusion','PreferencesDAlerte','CompteUtilisateur','Session','Consentement','Effacement','DemandeDExport','ChangementDePolitique']: nom(n)
+for n in ['Film','RechercheDeFilms','IntegrationDuCatalogue','SuiviDeFilm','DemandeDeMarquage','ClassementDesListes','Diffusion','Surveillance','AlerteDeDiffusion','PreferencesDAlerte','CompteUtilisateur','Session','Consentement','Effacement','DemandeDExport','ChangementDePolitique']: nom(n)
 # ---- flux
 def box(x,y,name,kind,w=176,h=54):
     nom(name.replace('|',''))
@@ -139,11 +139,11 @@ b+=hr(1,y3)+hr(2,y3)+path(f'M{X(5)+88} {y2+54}V{y3-2}',R)
 b+=path(f'M{X(3)+88} {y3+54}V{y3+68}H{X(4)+60}V{y4-2}')+path(f'M{X(5)+88} {y3+54}V{y3+68}H{X(4)+116}V{y4-2}')
 b+=hr(4,y4,1)+hr(3,y4,1)+hr(2,y4,1)+hr(1,y4,1)
 b+=path(f'M{X(4)} {y5+27}H{X(3)+178}')+path(f'M{X(3)} {y5+27}H{X(2)+88}V{y4+56}')
-for c,y,n,k in [(0,y1,'VouloirVoirFilm','c'),(1,y1,'EnvieExprimee','e'),(0,y2,'IntegrationDue','t'),(1,y2,'IntegrerProgrammes','c'),(2,y2,'AnnoncerDiffusion','c'),(3,y2,'DiffusionAnnoncee','e'),(4,y2,'Rattacher|Automatiquement','c'),(5,y2,'DiffusionRattachee','e'),(1,y3,'MettreSousRadar','c'),(2,y3,'FilmMisSousRadar','e'),(3,y3,'AlerterDes|DiffusionsConnues','c'),(5,y3,'AlerterDeLaDiffusion','c'),(4,y4,'AlerteAEmettre','e'),(3,y4,'EmettreAlerte','c'),(2,y4,'AlerteEmise','e'),(1,y4,'ExpedierParEmail','c'),(0,y4,'EmailExpedie','e'),(4,y5,'RappelDu','t'),(3,y5,'EmettreRappel','c')]: b+=box(X(c),y,n,k)
+for c,y,n,k in [(0,y1,'VouloirVoirFilm','c'),(1,y1,'EnvieExprimee','e'),(0,y2,'IntegrationDue','t'),(1,y2,'IntegrerProgrammes','c'),(2,y2,'AnnoncerDiffusion','c'),(3,y2,'DiffusionAnnoncee','e'),(4,y2,'Rattacher|Automatiquement','c'),(5,y2,'DiffusionRattachee','e'),(1,y3,'MettreSousRadar','c'),(2,y3,'FilmMisSousRadar','e'),(3,y3,'AlerterDes|DiffusionsConnues','c'),(5,y3,'AlerterDeLaDiffusion','c'),(4,y4,'AlerteAEmettre','e'),(3,y4,'EmettreAlerte','c'),(2,y4,'AlerteEmise','e'),(1,y4,'ExpedierParEmail','c'),(0,y4,'EmailDepose','e'),(4,y5,'RappelDu','t'),(3,y5,'EmettreRappel','c')]: b+=box(X(c),y,n,k)
 flux=svg(1350,470,b,'De l’envie à l’alerte : commandes et événements')
 suite('VouloirVoirFilm','EnvieExprimee','MettreSousRadar','FilmMisSousRadar','AlerterDesDiffusionsConnues','AlerteAEmettre')
 suite('IntegrationDue','IntegrerProgrammes')
-suite('AnnoncerDiffusion','DiffusionAnnoncee','RattacherAutomatiquement','DiffusionRattachee','AlerterDeLaDiffusion','AlerteAEmettre','EmettreAlerte','AlerteEmise','ExpedierParEmail','EmailExpedie')
+suite('AnnoncerDiffusion','DiffusionAnnoncee','RattacherAutomatiquement','DiffusionRattachee','AlerterDeLaDiffusion','AlerteAEmettre','EmettreAlerte','AlerteEmise','ExpedierParEmail','EmailDepose')
 suite('RappelDu','EmettreRappel','AlerteEmise')
 # ---- effacement
 b=lane(0,90,'Compte')+lane(100,170,'MesFilms|et Radar')+lane(280,180,'Compte')
@@ -317,7 +317,7 @@ dd{{margin:0;font-size:15px;line-height:1.45;overflow-wrap:anywhere}}
 <h2>De l'envie à l'alerte, deux chemins se rejoignent</h2>
 <p>Le film peut être voulu avant que sa diffusion soit connue, ou après. Dans les deux cas, on arrive à la même alerte.</p>
 <ul class="key"><li><i></i>commande</li><li><i class="ev"></i>événement</li><li><i class="tm"></i>échéance</li><li><i class="ln"></i>passage vers un autre module</li></ul>
-<figure>{flux}<figcaption>Une commande mène à un événement par une opération, et un événement à une commande par une réaction. En pointillés, la source des programmes répond par ses annonces. Une même diffusion n'est alertée qu'une fois par utilisateur.</figcaption></figure>
+<figure>{flux}<figcaption>Une commande mène à un événement par une opération, et un événement à une commande par une réaction. En pointillés, la source des programmes répond par ses annonces. Une même diffusion n'est alertée qu'une fois par utilisateur. Les e-mails déposés sont expédiés par lots.</figcaption></figure>
 
 <h2>Supprimer un compte traverse tous les contextes</h2>
 <p>CommencerEffacement est refusée tant qu'un export est en attente ; elle est relancée dès qu'il est fourni.</p>

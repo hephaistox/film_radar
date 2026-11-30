@@ -1,0 +1,882 @@
+// Architecture de FilmRadar.
+// Un seul bloc déployable en Clojure, une base PostgreSQL qui porte aussi les événements, une plateforme gérée dans l'UE.
+// Les composants s'appellent par fonction dans le même processus ; un événement est écrit dans la même transaction que
+// les données qui le causent, puis distribué par MoteurDEvenements.
+// Aucune page n'attend un service extérieur, hors connexion avec Google : catalogue, programmes, alertes et e-mails se traitent
+// par lots, dans des fils et un pool de connexions séparés de ceux des pages.
+// AppelsSortants, AccesAuxDonnees et Reglages sont des bibliothèques internes, utilisées par tous : elles n'ont pas de port.
+// Les composants destinés au socle, listés dans stack-binding.yaml, ne dépendent d'aucun composant propre à FilmRadar.
+// Les bibliothèques et leurs versions sont dans stack-binding.yaml.
+// Ne sont pas dessinés : les enchaînements internes à un module (socle/compte.domain et film_radar.domain les décrivent),
+// qui passent par le même moteur.
+// Les exigences des socles adoptés par film_radar.sysreq viennent de socle/socle_commun.sysreq, socle_web.sysreq et socle_compte.sysreq.
+// Socles non couverts ici : applications installées (FilmRadar n'en distribue pas).
+
+architecture FilmRadarArchitecture :: "Surveiller la télévision pour les films que l'on veut voir" {
+  domain-source "film_radar.domain"
+  domain-source "socle/compte.domain"
+  requirements-source "film_radar.sysreq"
+
+  // ===========================================================================
+  // Niveau 1 — contexte
+  // ===========================================================================
+  person Visiteur    :: "Cherche un film et lit une fiche, sans compte"
+  person Utilisateur :: "Tient ses listes et reçoit les alertes"
+  person Exploitant  :: "Vérifie les diffusions, suit la mesure, annonce les changements de politique"
+
+  externalSystem CatalogueExterne :: "Fiches et affiches des films ; fournisseur à choisir" {
+    provides SourceDuCatalogue
+  }
+  externalSystem SourceDesProgrammesTv :: "Programmes des chaînes nationales de la TNT ; fournisseur à choisir" {
+    provides SourceDesProgrammes
+  }
+  externalSystem Google :: "Seul fournisseur d'identité (REQ-NFR-017)" {
+    provides AuthentificationExterne
+  }
+  externalSystem Messagerie :: "Service d'envoi d'e-mails, dans l'Union européenne ; fournisseur à choisir" {
+    provides TransportDEmails
+  }
+  externalSystem Supervision :: "Sonde extérieure : mesure la disponibilité et alerte si l'application ne répond plus" {
+    consumes EtatDeSante
+  }
+
+  system FilmRadar :: "Prévenir à temps, et à bon escient, qu'un film attendu passe à la télé"
+      satisfies [REQ-NFR-013, REQ-NFR-016, REQ-TST-001, REQ-TST-002, REQ-EXP-001, REQ-EXP-003]
+      realizes context Catalogue, context MesFilms, context Radar, context Compte {
+
+    // -------------------------------------------------------------------------
+    // Types venus du domaine
+    // -------------------------------------------------------------------------
+    import value type TexteDeRecherche from domain
+    import value type ResultatDeRecherche from domain
+    import value type DiffusionAnnoncee from domain
+    import value type FilmDeListe from domain
+    import value type AnnonceDeDiffusion from domain
+    import value type ContenuDAlerte from domain
+    import value type AdresseEmail from domain
+    import value type IdentiteVerifiee from domain
+    import value type PresentationDeLaSuppression from domain
+    import value type TypeDEmailFacultatif from domain
+
+    import event EnvieExprimee from domain
+    import event EnvieRetiree from domain
+    import event FilmNonAime from domain
+    import event DiffusionRattachee from domain
+    import event DiffusionDeplacee from domain
+    import event DiffusionDeprogrammee from domain
+    import event LienDEmailSuivi from domain
+    import event UtilisateurConnecte from domain
+    import event EffacementCommence from domain
+    import event ComposantEfface from domain
+    import event SessionUtilisee from domain
+    import event ConsentementRetire from domain
+    import event SuppressionDeCompteDecidee from domain
+    import event EffacementTermine from domain
+    import event CompteEfface from domain
+    import event IntegrationDue from domain
+    import event ProgrammesPerimes from domain
+    import event RappelDu from domain
+    import event MesureMensuelleDue from domain
+    import event DemandeDeMarquageExpiree from domain
+    import event CompteDevenuInactif from domain
+    import event PreavisDInactiviteEcoule from domain
+    import event DelaiDuLienEcoule from domain
+    import event DemandeAOublier from domain
+    import event SessionInutilisee from domain
+    import event EcheanceDEffacementProche from domain
+    import event EcheanceDExportProche from domain
+    import event CompteAOublier from domain
+    import event IntegrationDuCatalogueDue from domain
+    import event ExportASupprimer from domain
+    import event AlerteAEmettre from domain
+    import event AlerteEmise from domain
+    import event SuppressionARetablir from domain
+
+    // -------------------------------------------------------------------------
+    // Types propres à l'architecture
+    // -------------------------------------------------------------------------
+    enum Mention {
+      aime = 0
+      naimePas = 1
+      envieDeVoir = 2
+      vu = 3
+    }
+    enum NatureDuChangement {
+      finalite = 0
+      donneeTraitee = 1
+      destinataire = 2
+      dureeDeConservation = 3
+    }
+    enum Role {
+      visiteur = 0
+      utilisateur = 1
+      exploitant = 2
+    }
+    enum NatureDAction {
+      connexion = 0
+      deconnexion = 1
+      modification = 2
+    }
+    enum GenreDEvenementDeSecurite {
+      echecDAuthentification = 0
+      refusDAcces = 1
+      jetonInvalide = 2
+      requeteRejetee = 3
+      limiteDepassee = 4
+      violationDeLaPolitiqueDeContenu = 5
+    }
+
+    struct FicheDeFilm satisfies [REQ-CAT-012, REQ-CAT-013] {
+      1: required uuid filmId
+      2: required string titreFrancais
+      3: optional string titreOriginal
+      4: optional int anneeDeSortie
+      5: optional int anneeDeSortieEnFrance
+      6: optional string realisateur
+      7: optional string affiche :: "Adresse servie par FilmRadar, jamais celle du fournisseur"
+      8: required list<string> acteurs
+      9: required list<string> genres
+      10: optional int dureeEnMinutes
+      11: optional string synopsis
+      12: required list<DiffusionAnnoncee> prochainesDiffusions
+    }
+    struct AlerteAffichee {
+      1: required uuid alerteId
+      2: required ContenuDAlerte contenu
+    }
+    struct DiffusionAVerifier {
+      1: required uuid diffusionId
+      2: required AnnonceDeDiffusion annonce
+    }
+    struct CompteDeSession {
+      1: required Role role
+      2: optional uuid compteId
+      3: optional uuid sessionId
+      4: optional datetime effacementAvantLe :: "Présente si le compte est en cours de suppression"
+    }
+    struct ActionDemandee :: "Ce que porte un lien envoyé par e-mail" {
+      1: required string action :: "Déclarée par le composant qui crée le lien"
+      2: required uuid cibleId
+      3: required uuid destinataireId
+    }
+    struct LotDeFilms {
+      1: required list<FicheDeFilm> films
+      2: optional string suite :: "À rappeler pour lire la suite ; absente au dernier lot"
+    }
+    struct Courriel :: "Déposé dans la transaction de ce qui le cause, expédié ensuite par lots" {
+      1: required uuid cle :: "Une même clé n'est expédiée qu'une fois"
+      2: required AdresseEmail destinataire
+      3: required string modele
+      4: required map<string, string> valeurs
+      5: optional string lienDeDesinscription
+      6: optional datetime inutileApres :: "Au-delà, l'e-mail est abandonné"
+    }
+    struct ResultatDEnvoi :: "Ce qu'est devenu un e-mail déposé" {
+      1: required uuid cle
+      2: optional datetime expedieLe
+      3: optional string raisonDAbandon
+    }
+    struct DecisionDeLimite {
+      1: required boolean admise
+      2: required int retarderDeMillisecondes
+      3: optional string preuveDeCalculAFournir
+      4: optional int reessayerDansSecondes
+    }
+    struct RessourceStatique {
+      1: required string adresse :: "Contient l'empreinte du contenu : le navigateur la garde un an"
+      2: required string type
+      3: required binary contenu
+    }
+    struct Affiche {
+      1: required uuid filmId
+      2: required string type
+      3: required binary image
+    }
+    struct RequeteAdmise :: "Requête chiffrée, dans ses limites, validée, et rattachée à son auteur" {
+      1: required string pointDEntree
+      2: required map<string, string> donnees
+      3: required CompteDeSession auteur
+      4: required uuid demandeId :: "Rend une demande répétée sans effet"
+    }
+    struct Reponse {
+      1: required int code
+      2: required binary corps
+      3: required map<string, string> entetes
+    }
+    struct EntreeDuJournal satisfies [REQ-JRN-001, REQ-JRN-004] {
+      1: required datetime survenueLe
+      2: required uuid compteId
+      3: required NatureDAction nature
+      4: required string resultat
+    }
+    struct EvenementDeSecurite satisfies [REQ-SEC-013, REQ-JRN-004] {
+      1: required datetime survenuLe
+      2: required GenreDEvenementDeSecurite genre
+      3: required string source
+      4: required string pointDEntree
+      5: required string raison
+      6: optional uuid compteId
+    }
+    struct Frequentation satisfies [REQ-JRN-002, REQ-JRW-001, REQ-JRW-003, REQ-JRW-004] {
+      1: required date jour
+      2: required string pointDEntree
+      3: required string siteDOrigine
+      4: required boolean robot
+      5: required map<int, long> reponsesParCode
+      6: required long dureeTotaleEnMillisecondes
+      7: required long erreursDansLeNavigateur
+    }
+    struct EvenementEnAttente :: "Écrit avec les données qui le causent ; purgé 7 jours après sa distribution, car il porte des identifiants de compte" satisfies [REQ-CMP-009] {
+      1: required uuid evenementId
+      2: required string canal
+      3: required string type
+      4: required binary contenu
+      5: optional datetime distribueLe
+    }
+    struct CompteurDeLimite satisfies [REQ-SEC-019] {
+      1: required string source
+      2: required string pointDEntree
+      3: required datetime finDeFenetre
+      4: required long nombre
+    }
+    struct LigneDuRegistre :: "Suppression décidée, gardée hors des sauvegardes de la base" satisfies [REQ-CPT-032] {
+      1: required uuid compteId
+      2: required datetime decideeLe
+      3: required string motif
+    }
+    struct Sante {
+      1: required boolean enService
+      2: required map<string, boolean> dependances
+      3: required map<string, datetime> derniersLotsReussis
+    }
+
+    exception OperationRefusee :: "Une règle du domaine s'y oppose" {
+      1: required string raison
+    }
+    exception SourceIndisponible {
+      1: required string source
+    }
+    exception LienInvalide {
+      1: required string raison
+    }
+
+    // -------------------------------------------------------------------------
+    // Interfaces du métier. Chaque commande porte son identifiant : la recevoir deux fois ne l'exécute qu'une fois.
+    // -------------------------------------------------------------------------
+    interface ConsulterLesFilms satisfies [REQ-CAT-001, REQ-CAT-009, REQ-CMP-007] realizes interface ConsulterLesFilms {
+      safe rechercher(1: required TexteDeRecherche recherche) returns ResultatDeRecherche
+      safe fiche(1: required uuid filmId) returns FicheDeFilm throws (OperationRefusee)
+      safe trouver(1: required string titre, 2: optional int annee, 3: optional string realisateur) returns list<uuid>
+        :: "Candidats au rattachement d'une diffusion"
+    }
+    interface GererMesFilms satisfies [REQ-ENV-001, REQ-CMP-007] realizes interface GererMesFilms {
+      poser(1: required uuid commandeId, 2: required uuid utilisateurId, 3: required uuid filmId, 4: required Mention mention)
+        returns void throws (OperationRefusee)
+      retirer(1: required uuid commandeId, 2: required uuid utilisateurId, 3: required uuid filmId, 4: required Mention mention)
+        returns void throws (OperationRefusee)
+      demanderUnMarquage(1: required uuid commandeId, 2: required uuid filmId, 3: required Mention mention) returns uuid
+        :: "Pour un visiteur : la référence à reprendre après la connexion"
+      safe liste(1: required uuid utilisateurId, 2: required Mention mention) returns list<FilmDeListe>
+    }
+    interface SuivreLesProgrammes satisfies [REQ-RAD-008, REQ-CMP-007] realizes interface SuivreLesProgrammes {
+      safe diffusionsAVerifier() returns list<DiffusionAVerifier>
+      rattacher(1: required uuid commandeId, 2: required uuid diffusionId, 3: required uuid filmId)
+        returns void throws (OperationRefusee)
+    }
+    interface SuivreMesAlertes satisfies [REQ-RAD-024, REQ-RAD-027, REQ-RAD-030, REQ-CMP-007] realizes interface SuivreMesAlertes {
+      safe nonLues(1: required uuid utilisateurId) returns list<AlerteAffichee>
+      marquerLue(1: required uuid commandeId, 2: required uuid alerteId, 3: required uuid utilisateurId)
+        returns void throws (OperationRefusee)
+      annulerLeRappel(1: required uuid commandeId, 2: required uuid alerteId, 3: required uuid destinataireId, 4: required boolean depuisUnEmail)
+        returns void throws (OperationRefusee)
+      arreterTousLesRappels(1: required uuid commandeId, 2: required uuid destinataireId, 3: required boolean depuisUnEmail)
+        returns void throws (OperationRefusee)
+      reactiverLesRappels(1: required uuid commandeId, 2: required uuid utilisateurId)
+        returns void throws (OperationRefusee)
+      signalerUneErreur(1: required uuid commandeId, 2: required uuid alerteId, 3: required uuid destinataireId)
+        returns void throws (OperationRefusee)
+    }
+    interface GestionDuCompte satisfies [REQ-CPT-017, REQ-CPT-027, REQ-CPT-028, REQ-CPT-029, REQ-CMP-007] realizes interface GestionDuCompte {
+      safe presenterLaSuppression(1: required uuid compteId) returns PresentationDeLaSuppression
+      demanderLaSuppression(1: required uuid commandeId, 2: required uuid compteId, 3: required uuid auteurId, 4: required boolean caractereDefinitifAccepte)
+        returns void throws (OperationRefusee)
+      garderSonCompte(1: required uuid commandeId, 2: required uuid compteId) returns void throws (OperationRefusee)
+    }
+    interface EtatDuCompte satisfies [REQ-CPT-025] {
+      safe estModifiable(1: required uuid compteId) returns boolean :: "Faux si le compte n'existe plus"
+    }
+    interface OuvertureDeCompte satisfies [REQ-CPT-009, REQ-CPT-020] {
+      ouvrir(1: required uuid commandeId, 2: required IdentiteVerifiee identite) returns uuid
+    }
+    interface AdressesDesComptes {
+      safe adresseDe(1: required uuid compteId) returns AdresseEmail throws (OperationRefusee)
+      safe inscrits() returns list<uuid>
+    }
+    interface SeConnecter satisfies [REQ-CPT-007, REQ-CPT-009, REQ-CPT-012, REQ-CPT-016, REQ-CMP-007] realizes interface SeConnecter {
+      demanderUnLien(1: required uuid commandeId, 2: required AdresseEmail adresse, 3: optional string reprise)
+        returns void throws (OperationRefusee)
+      confirmer(1: required uuid commandeId, 2: required uuid demandeId, 3: required string appareil)
+        returns CompteDeSession throws (OperationRefusee)
+      commencerAvecGoogle(1: required uuid tentativeId, 2: optional string reprise) returns string :: "Adresse où envoyer le navigateur"
+      terminerAvecGoogle(1: required uuid tentativeId, 2: required string code, 3: required string appareil)
+        returns CompteDeSession throws (OperationRefusee)
+      seDeconnecter(1: required uuid commandeId, 2: required uuid sessionId) returns void
+    }
+    interface VerificationDeSession satisfies [REQ-SEC-003, REQ-SEC-010] {
+      verifier(1: required string identifiantDeSession) returns CompteDeSession :: "Prolonge aussi la session"
+    }
+    interface GererLesConsentements satisfies [REQ-CPT-006, REQ-CPT-019, REQ-CPT-022, REQ-CMP-007] realizes interface GererLesConsentements {
+      donner(1: required uuid commandeId, 2: required uuid compteId, 3: required uuid auteurId, 4: required TypeDEmailFacultatif type, 5: required string objet)
+        returns void throws (OperationRefusee)
+      retirer(1: required uuid commandeId, 2: required uuid consentementId) returns void
+    }
+    interface ConsentementsEnVigueur satisfies [REQ-CPT-023] {
+      safe enVigueur(1: required uuid compteId, 2: required TypeDEmailFacultatif type) returns boolean
+    }
+    interface AnnoncerLesChangements satisfies [REQ-LEG-007, REQ-CMP-007] realizes interface AnnoncerLesChangements {
+      publier(1: required uuid commandeId, 2: required set<NatureDuChangement> natures, 3: required string resume)
+        returns void throws (OperationRefusee)
+    }
+    interface ExercerSesDroits satisfies [REQ-CPT-004, REQ-CPT-033, REQ-CMP-007] realizes interface ExercerSesDroits {
+      demanderLExport(1: required uuid commandeId, 2: required uuid compteId, 3: required uuid auteurId)
+        returns uuid throws (OperationRefusee)
+      safe telecharger(1: required uuid demandeId) returns binary throws (OperationRefusee) :: "Depuis le lien reçu, sans connexion"
+    }
+    interface RejeuDesEffacements satisfies [REQ-CPT-032] {
+      rejouer() returns int :: "Lancé par l'exploitant après une restauration, service fermé ; rend le nombre de comptes"
+    }
+
+    interface CollecteDesDonnees satisfies [REQ-CPT-004] realizes interface CollecteDesDonnees {
+      safe composants() returns set<string> :: "Ceux dont l'effacement doit rendre compte"
+      safe rassembler(1: required uuid compteId) returns string
+    }
+
+    // Un export par composant : chaque port n'a qu'un fournisseur.
+    interface ExportDeMesFilms satisfies [REQ-CPT-004] {
+      safe donneesDe(1: required uuid compteId) returns string
+    }
+    interface ExportDuRadar satisfies [REQ-CPT-004] {
+      safe donneesDe(1: required uuid compteId) returns string
+    }
+    interface ExportDuCompte satisfies [REQ-CPT-004] {
+      safe donneesDe(1: required uuid compteId) returns string
+    }
+    interface ExportDesConsentements satisfies [REQ-CPT-004] {
+      safe donneesDe(1: required uuid compteId) returns string
+    }
+    interface ExportDesJournaux satisfies [REQ-JRN-009] {
+      safe donneesDe(1: required uuid compteId) returns string
+    }
+
+    // -------------------------------------------------------------------------
+    // Interfaces techniques
+    // -------------------------------------------------------------------------
+    interface EntreeDesRequetes {
+      recevoir(1: required string methode, 2: required string adresse, 3: required map<string, string> entetes, 4: optional binary corps)
+        returns Reponse
+    }
+    interface LimitesDeDebit satisfies [REQ-SEC-007, REQ-SEC-015, REQ-SEC-016, REQ-SEC-017, REQ-SEC-018] {
+      decider(1: required string source, 2: required string pointDEntree, 3: optional string cible, 4: optional string preuveDeCalcul)
+        returns DecisionDeLimite
+    }
+    interface LectureDesRessources satisfies [REQ-SOB-006, REQ-DEP-001] {
+      safe adresseDe(1: required string nom) returns string
+      safe lire(1: required string adresse) returns RessourceStatique throws (OperationRefusee)
+    }
+    interface EcritureDesFilms satisfies [REQ-CAT-014] {
+      inscrire(1: required list<FicheDeFilm> films) returns void :: "Ajoute ou remplace : répéter un lot est sans effet"
+    }
+    interface DepotDesAffiches satisfies [REQ-CAT-014] {
+      deposer(1: required Affiche affiche) returns void
+    }
+    interface StockageDesAffiches {
+      ecrire(1: required Affiche affiche) returns void throws (SourceIndisponible)
+      safe lire(1: required uuid filmId) returns Affiche throws (OperationRefusee)
+    }
+    interface TraitementDesPages {
+      traiter(1: required RequeteAdmise requete) returns Reponse
+    }
+    interface Journalisation satisfies [REQ-JRN-001, REQ-JRN-002, REQ-SEC-013] {
+      oneway noterUneAction(1: required EntreeDuJournal entree) returns void
+      oneway noterUnEvenementDeSecurite(1: required EvenementDeSecurite evenement) returns void
+      oneway compter(1: required Frequentation consultation) returns void
+    }
+    interface ConsultationDeLaMesure satisfies [REQ-JRN-007, REQ-JRN-012] {
+      safe frequentation(1: required date debut, 2: required date fin) returns list<Frequentation>
+      evenementsDeSecurite(1: required uuid lecteurId, 2: required datetime depuis) returns list<EvenementDeSecurite>
+        :: "Chaque lecture est elle-même tracée"
+    }
+    interface ExecutionUnique satisfies [REQ-CMP-007] {
+      safe resultatConnu(1: required uuid demandeId) returns list<Reponse> :: "Vide si la demande n'a pas encore été exécutée"
+      retenir(1: required uuid demandeId, 2: required Reponse reponse) returns void
+    }
+    interface LiensDAction satisfies [REQ-CPT-008, REQ-SWB-009, REQ-SWB-015] {
+      creer(1: required ActionDemandee action, 2: required datetime expireLe) returns string
+      safe lire(1: required string jeton) returns ActionDemandee throws (LienInvalide) :: "Ouvrir un lien ne consomme rien"
+      consommer(1: required string jeton) returns void throws (LienInvalide)
+    }
+    interface LectureDesAffiches satisfies [REQ-CAT-002, REQ-TRC-001] {
+      safe affiche(1: required uuid filmId) returns Affiche throws (OperationRefusee)
+    }
+    interface EtatDeSante satisfies [REQ-TST-007] {
+      safe etat() returns Sante
+    }
+    interface RegistreHorsSauvegarde satisfies [REQ-CPT-032] {
+      inscrire(1: required LigneDuRegistre ligne) returns void
+      oublier(1: required uuid compteId) returns void
+      safe inscriptions() returns list<LigneDuRegistre>
+    }
+
+    // -------------------------------------------------------------------------
+    // Interfaces attendues des systèmes extérieurs, à confronter au fournisseur retenu
+    // -------------------------------------------------------------------------
+    interface SourceDuCatalogue realizes interface SourceDuCatalogue {
+      safe filmsModifies(1: optional datetime depuis, 2: optional string suite) returns LotDeFilms throws (SourceIndisponible)
+      safe image(1: required uuid filmId, 2: required string reference) returns binary throws (SourceIndisponible)
+    }
+    interface SourceDesProgrammes realizes interface SourceDesProgrammes {
+      safe programmes(1: required date debut, 2: required date fin) returns list<AnnonceDeDiffusion> throws (SourceIndisponible)
+    }
+    interface AuthentificationExterne satisfies [REQ-CPT-013] realizes interface AuthentificationExterne {
+      verifier(1: required string code) returns IdentiteVerifiee throws (SourceIndisponible, OperationRefusee)
+    }
+    interface TransportDEmails {
+      expedier(1: required Courriel courriel) returns void throws (SourceIndisponible)
+    }
+
+    // -------------------------------------------------------------------------
+    // Contextes du domaine
+    // -------------------------------------------------------------------------
+    boundedContext Catalogue
+    boundedContext MesFilms
+    boundedContext Radar
+    boundedContext Compte
+
+    // =========================================================================
+    // Niveaux 2 et 3
+    // =========================================================================
+    container Application :: "Le seul bloc déployé : pages rendues par le serveur et lots. L'image ne contient que ce qui sert à l'exécution"
+        technology "Clojure/Ring sur JVM, serveur Jetty"
+        satisfies [REQ-LIV-001, REQ-LIV-002, REQ-LIV-003, REQ-LIV-004, REQ-SEC-014, REQ-CMP-002, REQ-CMP-003, REQ-CMP-004, REQ-CMP-005,
+                   REQ-EXP-007] {
+
+      // ----- Entrée ----------------------------------------------------------
+      component ServeurHttp :: "Jetty derrière la terminaison TLS de la plateforme ; nombre de fils, tailles et durées bornés"
+          satisfies [REQ-SEC-001, REQ-SEC-002, REQ-SEC-006, REQ-SEC-008, REQ-SWB-001] {
+        requires EntreeDesRequetes
+      }
+      component LimitesDeRequetes :: "Compteurs en base, dans une table non journalisée : deux versions en service les partagent ; perdus sans dommage"
+          satisfies [REQ-SEC-007, REQ-SEC-015, REQ-SEC-016, REQ-SEC-017, REQ-SEC-018, REQ-SEC-019] {
+        provides LimitesDeDebit
+      }
+      component RessourcesStatiques :: "Styles, scripts et images, en mémoire au démarrage ; le navigateur les garde un an"
+          satisfies [REQ-SOB-006, REQ-DEP-001, REQ-SWB-008, REQ-SWB-012, REQ-SWB-014] {
+        provides LectureDesRessources
+      }
+      component ProtectionDesEntrees :: "Première à recevoir toute requête : limites, validation, jeton anti-falsification, session, en-têtes de sécurité"
+          satisfies [REQ-SEC-003, REQ-SEC-004, REQ-SEC-005, REQ-SEC-011, REQ-SEC-013, REQ-SEC-020,
+                     REQ-SWB-002, REQ-SWB-003, REQ-SWB-004, REQ-SWB-005, REQ-SWB-007, REQ-SWB-010, REQ-SWB-011,
+                     REQ-SWB-012, REQ-SWB-013, REQ-SWB-014, REQ-TRC-001, REQ-CPT-001, REQ-JRN-001, REQ-JRN-003] {
+        provides EntreeDesRequetes
+        requires LimitesDeDebit
+        requires TraitementDesPages
+        requires LectureDesRessources
+        requires VerificationDeSession
+        requires Journalisation
+        requires ExecutionUnique
+      }
+      component PagesWeb :: "Pages HTML complètes sans JavaScript, celui-ci ne faisant qu'enrichir ; réservées à l'exploitant pour certaines"
+          satisfies [REQ-AFF-001, REQ-AFF-002, REQ-AFF-003, REQ-AFF-007, REQ-AFF-008, REQ-AFF-009, REQ-AFF-010, REQ-AFF-011, REQ-AFF-012,
+                     REQ-TRC-002, REQ-TRC-003, REQ-TRC-004, REQ-TRC-005, REQ-TRC-006, REQ-TRC-007, REQ-TRC-008,
+                     REQ-LEG-001, REQ-LEG-002, REQ-LEG-003, REQ-LEG-004, REQ-LEG-005, REQ-LEG-006, REQ-LEG-008,
+                     REQ-ACC-001, REQ-ACC-002, REQ-ACC-003, REQ-ACC-004, REQ-ACC-005, REQ-ACC-006, REQ-ACC-007, REQ-ACC-008, REQ-ACC-009,
+                     REQ-ACC-010, REQ-ACC-011, REQ-ACC-012, REQ-ACC-013, REQ-ACC-014, REQ-ACC-015, REQ-ACC-016, REQ-ACC-017, REQ-ACC-018,
+                     REQ-ACC-019, REQ-ACC-021, REQ-WAC-001, REQ-WAC-002, REQ-WAC-003, REQ-WAC-004, REQ-WAC-005,
+                     REQ-IMP-001, REQ-IMP-002, REQ-IMP-003, REQ-SOB-001, REQ-SOB-002, REQ-SOB-003, REQ-SOB-004, REQ-SOB-005, REQ-SOB-006,
+                     REQ-DEP-001, REQ-DEP-002, REQ-REF-001, REQ-REF-002, REQ-REF-003, REQ-REF-004, REQ-REF-005, REQ-REF-006,
+                     REQ-SWB-006, REQ-SWB-008, REQ-CMP-006, REQ-NFR-014, REQ-CAT-010, REQ-CPT-024] {
+        provides TraitementDesPages
+        requires ConsulterLesFilms
+        requires LectureDesAffiches
+        requires LectureDesRessources
+        requires GererMesFilms
+        requires SuivreLesProgrammes
+        requires SuivreMesAlertes
+        requires GestionDuCompte
+        requires SeConnecter
+        requires GererLesConsentements
+        requires AnnoncerLesChangements
+        requires ExercerSesDroits
+        requires ConsultationDeLaMesure
+        requires LiensDAction
+      }
+
+      // ----- Métier ----------------------------------------------------------
+      component Films :: "Recherche et fiches, lues dans la base seule : le catalogue extérieur peut être muet. Index de similarité sur les titres normalisés"
+          satisfies [REQ-CAT-001, REQ-CAT-002, REQ-CAT-003, REQ-CAT-004, REQ-CAT-005, REQ-CAT-006, REQ-CAT-007, REQ-CAT-008,
+                     REQ-CAT-009, REQ-CAT-012, REQ-CAT-013]
+          realizes module Films {
+        boundedContext Catalogue
+        provides ConsulterLesFilms
+        provides EcritureDesFilms
+        subscribes diffusions
+      }
+      component IntegrationDuCatalogue :: "Lot de nuit : films nouveaux ou modifiés, affiches comprises ; reprend là où il s'est arrêté"
+          satisfies [REQ-CAT-014]
+          realizes module Films {
+        boundedContext Catalogue
+        requires SourceDuCatalogue
+        requires EcritureDesFilms
+        requires DepotDesAffiches
+        subscribes echeances
+      }
+      component Suivi :: "Les mentions de chaque utilisateur et ses listes"
+          satisfies [REQ-CAT-011, REQ-ENV-001, REQ-ENV-003, REQ-ENV-007, REQ-ENV-008, REQ-ENV-010, REQ-ENV-014, REQ-ENV-015,
+                     REQ-ENV-016, REQ-ENV-017, REQ-ENV-018]
+          realizes module Suivi {
+        boundedContext MesFilms
+        provides GererMesFilms
+        provides ExportDeMesFilms
+        requires ConsulterLesFilms
+        requires EtatDuCompte
+        publishes EnvieExprimee to envies
+        publishes EnvieRetiree to envies
+        publishes FilmNonAime to envies
+        publishes ComposantEfface to effacements
+        subscribes diffusions
+        subscribes comptes
+        subscribes echeances
+      }
+      component Programmes :: "Lot toutes les 6 heures : lit les programmes, suit les diffusions et les rattache aux films"
+          satisfies [REQ-RAD-004, REQ-RAD-005, REQ-RAD-006, REQ-RAD-007, REQ-RAD-008, REQ-RAD-020]
+          realizes module Programmes, interface AlerteDExploitation {
+        boundedContext Radar
+        provides SuivreLesProgrammes
+        requires SourceDesProgrammes
+        requires ConsulterLesFilms
+        publishes Courriel to courriels
+        publishes DiffusionRattachee to diffusions
+        publishes DiffusionDeplacee to diffusions
+        publishes DiffusionDeprogrammee to diffusions
+        subscribes echeances
+      }
+      component Alertes :: "Qui prévenir, de quoi, par où et quand ; alertes, rappels et avis créés par lots"
+          satisfies [REQ-RAD-001, REQ-RAD-002, REQ-RAD-009, REQ-RAD-010, REQ-RAD-011, REQ-RAD-012, REQ-RAD-013, REQ-RAD-014, REQ-RAD-015,
+                     REQ-RAD-016, REQ-RAD-017, REQ-RAD-018, REQ-RAD-019, REQ-RAD-021, REQ-RAD-023, REQ-RAD-024, REQ-RAD-025, REQ-RAD-026,
+                     REQ-RAD-027, REQ-RAD-028, REQ-RAD-029, REQ-RAD-030, REQ-RAD-031, REQ-RAD-032, REQ-RAD-033, REQ-RAD-034, REQ-RAD-035]
+          realizes module Alertes, interface ExpeditionDEmails {
+        boundedContext Radar
+        provides SuivreMesAlertes
+        provides ExportDuRadar
+        requires ConsulterLesFilms
+        requires EtatDuCompte
+        requires ConsentementsEnVigueur
+        requires AdressesDesComptes
+        requires LiensDAction
+        publishes Courriel to courriels
+        publishes LienDEmailSuivi to activiteDepuisLesEmails
+        publishes ComposantEfface to effacements
+        publishes AlerteAEmettre to alertesACreer
+        publishes AlerteEmise to alertesACreer
+        subscribes alertesACreer
+        subscribes expeditions
+        subscribes envies
+        subscribes diffusions
+        subscribes comptes
+        subscribes echeances
+      }
+      component Identite :: "Le compte et sa durée de vie"
+          satisfies [REQ-CPT-003, REQ-CPT-005, REQ-CPT-011, REQ-CPT-017, REQ-CPT-020, REQ-CPT-025, REQ-CPT-026, REQ-CPT-027,
+                     REQ-CPT-028, REQ-CPT-029, REQ-CPT-032]
+          realizes module Identite {
+        boundedContext Compte
+        provides GestionDuCompte
+        provides EtatDuCompte
+        provides OuvertureDeCompte
+        provides AdressesDesComptes
+        provides ExportDuCompte
+        requires LiensDAction
+        publishes Courriel to courriels
+        publishes SuppressionDeCompteDecidee to vieDuCompte
+        publishes CompteEfface to vieDuCompte
+        subscribes comptes
+        subscribes vieDuCompte
+        subscribes activiteDepuisLesEmails
+        subscribes echeances
+      }
+      component Connexion :: "Entrer sans mot de passe, par lien ou avec Google"
+          satisfies [REQ-CPT-007, REQ-CPT-008, REQ-CPT-009, REQ-CPT-012, REQ-CPT-013, REQ-CPT-014, REQ-CPT-015, REQ-CPT-016, REQ-CPT-018,
+                     REQ-CPT-024, REQ-SEC-009, REQ-SEC-010, REQ-NFR-017]
+          realizes module Connexion {
+        boundedContext Compte
+        provides SeConnecter
+        provides VerificationDeSession
+        requires OuvertureDeCompte
+        requires AuthentificationExterne
+        requires LiensDAction
+        publishes Courriel to courriels
+        publishes UtilisateurConnecte to comptes
+        publishes SessionUtilisee to vieDuCompte
+        subscribes vieDuCompte
+        subscribes echeances
+      }
+      component Consentements :: "Accord et retrait, prouvables, par type d'e-mail facultatif"
+          satisfies [REQ-CPT-003, REQ-CPT-006, REQ-CPT-019, REQ-CPT-022, REQ-CPT-023]
+          realizes module Consentements {
+        boundedContext Compte
+        provides GererLesConsentements
+        provides ConsentementsEnVigueur
+        provides ExportDesConsentements
+        requires EtatDuCompte
+        publishes ConsentementRetire to vieDuCompte
+        subscribes vieDuCompte
+      }
+      component ChangementsDePolitique :: "Informe chaque inscrit que le traitement de ses données a changé"
+          satisfies [REQ-LEG-007, REQ-CPT-003]
+          realizes module ChangementsDePolitique {
+        boundedContext Compte
+        provides AnnoncerLesChangements
+        requires AdressesDesComptes
+        publishes Courriel to courriels
+        subscribes vieDuCompte
+      }
+      component DroitsRgpd :: "Coordonne l'effacement et l'export, sans connaître les composants de l'application"
+          satisfies [REQ-CPT-003, REQ-CPT-004, REQ-CPT-030, REQ-CPT-031, REQ-CPT-032, REQ-CPT-033, REQ-CPT-034]
+          realizes module DroitsRgpd {
+        boundedContext Compte
+        provides ExercerSesDroits
+        provides RejeuDesEffacements
+        requires CollecteDesDonnees
+        requires LiensDAction
+        requires RegistreHorsSauvegarde
+        publishes Courriel to courriels
+        publishes EffacementCommence to comptes
+        publishes SuppressionARetablir to vieDuCompte
+        publishes EffacementTermine to vieDuCompte
+        subscribes vieDuCompte
+        subscribes effacements
+        subscribes echeances
+      }
+
+      component CollecteDeFilmRadar :: "Donne au socle les composants de FilmRadar : Suivi, Alertes, JournauxEtMesures pour l'effacement, et les cinq exports"
+          satisfies [REQ-CPT-003, REQ-CPT-004] {
+        provides CollecteDesDonnees
+        requires ExportDeMesFilms
+        requires ExportDuRadar
+        requires ExportDuCompte
+        requires ExportDesConsentements
+        requires ExportDesJournaux
+      }
+
+      // ----- Technique -------------------------------------------------------
+      component MoteurDEvenements :: "Distribue par lots les événements écrits en base ; un verrou réserve chaque lot à un seul serveur, un échec le remet en file"
+          satisfies [REQ-CMP-001, REQ-CMP-007, REQ-CMP-008, REQ-CMP-009] {
+        provides ExecutionUnique
+      }
+      component Ordonnanceur :: "Lève chaque échéance à son heure, une seule fois quel que soit le nombre de serveurs"
+          satisfies [REQ-CMP-008] {
+        publishes IntegrationDuCatalogueDue to echeances
+        publishes ExportASupprimer to echeances
+        publishes IntegrationDue to echeances
+        publishes ProgrammesPerimes to echeances
+        publishes RappelDu to echeances
+        publishes MesureMensuelleDue to echeances
+        publishes DemandeDeMarquageExpiree to echeances
+        publishes CompteDevenuInactif to echeances
+        publishes PreavisDInactiviteEcoule to echeances
+        publishes DelaiDuLienEcoule to echeances
+        publishes DemandeAOublier to echeances
+        publishes SessionInutilisee to echeances
+        publishes EcheanceDEffacementProche to echeances
+        publishes EcheanceDExportProche to echeances
+        publishes CompteAOublier to echeances
+      }
+      component JournauxEtMesures :: "Journaux en ajout seul, purgés par un rôle de base distinct ; compteurs anonymes"
+          satisfies [REQ-JRN-001, REQ-JRN-002, REQ-JRN-003, REQ-JRN-004, REQ-JRN-005, REQ-JRN-006, REQ-JRN-007, REQ-JRN-008, REQ-JRN-009,
+                     REQ-JRN-010, REQ-JRN-011, REQ-JRN-012, REQ-JRW-001, REQ-JRW-002, REQ-JRW-003, REQ-JRW-004, REQ-SEC-013] {
+        provides Journalisation
+        provides ConsultationDeLaMesure
+        provides ExportDesJournaux
+        publishes Courriel to courriels
+        publishes ComposantEfface to effacements
+        subscribes comptes
+      }
+      component Liens :: "Jetons signés des liens envoyés par e-mail, jamais inscrits dans les journaux"
+          satisfies [REQ-CPT-008, REQ-CPT-022, REQ-CPT-027, REQ-RAD-028, REQ-SWB-009, REQ-SWB-015] {
+        provides LiensDAction
+      }
+      component Courrier :: "Expédie les e-mails déposés, par lots ; une même clé ne part qu'une fois ; hors production, seuls les destinataires de test"
+          satisfies [REQ-ACC-020, REQ-CMP-008, REQ-TST-003, REQ-CPT-007]
+          realizes interface EnvoiDEmails {
+        requires TransportDEmails
+        publishes ResultatDEnvoi to expeditions
+        subscribes courriels
+      }
+      component Affiches :: "Sert les affiches depuis FilmRadar, avec cache du navigateur : celui-ci ne contacte jamais le catalogue extérieur"
+          satisfies [REQ-CAT-002, REQ-SOB-002, REQ-SWB-005, REQ-TRC-001] {
+        provides LectureDesAffiches
+        provides DepotDesAffiches
+        requires StockageDesAffiches
+      }
+      component AppelsSortants :: "Délai maximal, reprise exponentielle à part aléatoire et coupe-circuit de tout appel extérieur ; réglages sur chaque connecteur"
+          satisfies [REQ-EXP-006]
+      component AccesAuxDonnees :: "Deux pools de connexions, pages et lots ; SQL toujours paramétré ; migrations compatibles avec la version précédente"
+          satisfies [REQ-SEC-005, REQ-CMP-003, REQ-CMP-004, REQ-CMP-005]
+      component Reglages :: "Configuration, secrets et horloge, lus par tous les composants ; choisit les services simulés en recette"
+          satisfies [REQ-SEC-012, REQ-TST-004, REQ-TST-005, REQ-TST-006]
+      component PointDeControle :: "Indique si l'application et ses dépendances fonctionnent, et l'âge du dernier lot de chaque sorte, sans donnée personnelle"
+          satisfies [REQ-TST-007, REQ-EXP-003] {
+        provides EtatDeSante
+      }
+    }
+
+    container BaseDeDonnees :: "Données, événements, journaux, compteurs de limites et file des e-mails ; sauvegardes quotidiennes supprimées à 30 jours"
+      technology "PostgreSQL"
+      satisfies [REQ-CMP-001, REQ-EXP-001, REQ-EXP-004, REQ-EXP-005]
+
+    container Affichotheque :: "Une image par film ; se reconstruit depuis le catalogue, donc sans sauvegarde"
+        technology "Stockage objet"
+        satisfies [REQ-CAT-014] {
+      provides StockageDesAffiches
+    }
+
+    container RegistreDesEffacements :: "Survit à une restauration de la base : une ligne par suppression décidée, retirée quand le compte est oublié"
+        technology "Stockage objet"
+        satisfies [REQ-CPT-032, REQ-EXP-001] {
+      provides RegistreHorsSauvegarde
+    }
+
+    // =========================================================================
+    // Canaux
+    // =========================================================================
+    channel envies on BaseDeDonnees :: "De MesFilms vers Radar" {
+      carries EnvieExprimee, EnvieRetiree, FilmNonAime
+    }
+    channel diffusions on BaseDeDonnees :: "De Programmes vers Alertes, et vers les copies de Catalogue et de MesFilms" {
+      carries DiffusionRattachee, DiffusionDeplacee, DiffusionDeprogrammee
+    }
+    channel alertesACreer on BaseDeDonnees :: "Une diffusion devient un lot d'alertes, puis un lot d'e-mails" meta { lot = 200 toutesLesSecondes = 10 } {
+      carries AlerteAEmettre, AlerteEmise
+    }
+    channel courriels on BaseDeDonnees :: "File des e-mails à expédier ; le lien de connexion doit partir dans la minute" meta { lot = 50 toutesLesSecondes = 5 } {
+      carries Courriel
+    }
+    channel expeditions on BaseDeDonnees :: "Alertes y lit les siens, traduits en CourrielExpedie ou CourrielAbandonne" {
+      carries ResultatDEnvoi
+    }
+    channel comptes on BaseDeDonnees :: "Ce que Compte publie pour les autres contextes" {
+      carries UtilisateurConnecte, EffacementCommence
+    }
+    channel vieDuCompte on BaseDeDonnees :: "Entre les modules de Compte" {
+      carries SessionUtilisee, ConsentementRetire, SuppressionDeCompteDecidee, SuppressionARetablir, EffacementTermine, CompteEfface
+    }
+    channel effacements on BaseDeDonnees :: "Chaque composant rend compte : ListesEffacees et DonneesDuRadarEffacees y deviennent ComposantEfface" {
+      carries ComposantEfface
+    }
+    channel activiteDepuisLesEmails on BaseDeDonnees :: "De Radar vers Compte" {
+      carries LienDEmailSuivi
+    }
+    channel echeances on BaseDeDonnees :: "Les événements temporels du domaine, à leur heure" {
+      carries IntegrationDue, ProgrammesPerimes, RappelDu, MesureMensuelleDue, DemandeDeMarquageExpiree, CompteDevenuInactif,
+              PreavisDInactiviteEcoule, DelaiDuLienEcoule, DemandeAOublier, SessionInutilisee, EcheanceDEffacementProche,
+              EcheanceDExportProche, CompteAOublier, IntegrationDuCatalogueDue, ExportASupprimer
+    }
+
+    // =========================================================================
+    // Connecteurs
+    // =========================================================================
+    connect Visiteur    -> ServeurHttp over "HTTPS" sync
+    connect Utilisateur -> ServeurHttp over "HTTPS" sync
+    connect Exploitant  -> ServeurHttp over "HTTPS" sync
+    connect Exploitant  -> DroitsRgpd.RejeuDesEffacements over "Commande d'exploitation" sync :: "Service fermé, après une restauration"
+    connect Supervision -> PointDeControle.EtatDeSante over "HTTPS" sync
+
+    connect ServeurHttp.EntreeDesRequetes             -> ProtectionDesEntrees.EntreeDesRequetes over "Appel de fonction" sync
+    connect ProtectionDesEntrees.LimitesDeDebit        -> LimitesDeRequetes.LimitesDeDebit over "Appel de fonction" sync
+    connect ProtectionDesEntrees.LectureDesRessources  -> RessourcesStatiques.LectureDesRessources over "Appel de fonction" sync
+    connect ProtectionDesEntrees.TraitementDesPages    -> PagesWeb.TraitementDesPages over "Appel de fonction" sync
+    connect ProtectionDesEntrees.VerificationDeSession -> Connexion.VerificationDeSession over "Appel de fonction" sync
+    connect ProtectionDesEntrees.Journalisation        -> JournauxEtMesures.Journalisation over "Appel de fonction" sync
+    connect ProtectionDesEntrees.ExecutionUnique       -> MoteurDEvenements.ExecutionUnique over "Appel de fonction" sync
+
+    connect PagesWeb.ConsulterLesFilms      -> Films.ConsulterLesFilms over "Appel de fonction" sync
+    connect PagesWeb.LectureDesAffiches     -> Affiches.LectureDesAffiches over "Appel de fonction" sync
+    connect PagesWeb.LectureDesRessources   -> RessourcesStatiques.LectureDesRessources over "Appel de fonction" sync
+    connect PagesWeb.GererMesFilms          -> Suivi.GererMesFilms over "Appel de fonction" sync
+    connect PagesWeb.SuivreLesProgrammes    -> Programmes.SuivreLesProgrammes over "Appel de fonction" sync
+    connect PagesWeb.SuivreMesAlertes       -> Alertes.SuivreMesAlertes over "Appel de fonction" sync
+    connect PagesWeb.GestionDuCompte        -> Identite.GestionDuCompte over "Appel de fonction" sync
+    connect PagesWeb.SeConnecter            -> Connexion.SeConnecter over "Appel de fonction" sync
+    connect PagesWeb.GererLesConsentements  -> Consentements.GererLesConsentements over "Appel de fonction" sync
+    connect PagesWeb.AnnoncerLesChangements -> ChangementsDePolitique.AnnoncerLesChangements over "Appel de fonction" sync
+    connect PagesWeb.ExercerSesDroits       -> DroitsRgpd.ExercerSesDroits over "Appel de fonction" sync
+    connect PagesWeb.ConsultationDeLaMesure -> JournauxEtMesures.ConsultationDeLaMesure over "Appel de fonction" sync
+    connect PagesWeb.LiensDAction           -> Liens.LiensDAction over "Appel de fonction" sync
+
+    connect IntegrationDuCatalogue.EcritureDesFilms -> Films.EcritureDesFilms over "Appel de fonction" sync
+    connect IntegrationDuCatalogue.DepotDesAffiches -> Affiches.DepotDesAffiches over "Appel de fonction" sync
+    connect Suivi.ConsulterLesFilms      -> Films.ConsulterLesFilms over "Appel de fonction" sync
+    connect Suivi.EtatDuCompte           -> Identite.EtatDuCompte over "Appel de fonction" sync
+    connect Programmes.ConsulterLesFilms -> Films.ConsulterLesFilms over "Appel de fonction" sync
+    connect Alertes.ConsulterLesFilms      -> Films.ConsulterLesFilms over "Appel de fonction" sync
+    connect Alertes.EtatDuCompte           -> Identite.EtatDuCompte over "Appel de fonction" sync
+    connect Alertes.ConsentementsEnVigueur -> Consentements.ConsentementsEnVigueur over "Appel de fonction" sync
+    connect Alertes.AdressesDesComptes     -> Identite.AdressesDesComptes over "Appel de fonction" sync
+    connect Alertes.LiensDAction           -> Liens.LiensDAction over "Appel de fonction" sync
+
+    connect Identite.LiensDAction           -> Liens.LiensDAction over "Appel de fonction" sync
+    connect Connexion.OuvertureDeCompte     -> Identite.OuvertureDeCompte over "Appel de fonction" sync
+    connect Connexion.LiensDAction          -> Liens.LiensDAction over "Appel de fonction" sync
+    connect Consentements.EtatDuCompte      -> Identite.EtatDuCompte over "Appel de fonction" sync
+    connect ChangementsDePolitique.AdressesDesComptes    -> Identite.AdressesDesComptes over "Appel de fonction" sync
+    connect DroitsRgpd.CollecteDesDonnees     -> CollecteDeFilmRadar.CollecteDesDonnees over "Appel de fonction" sync
+    connect DroitsRgpd.LiensDAction           -> Liens.LiensDAction over "Appel de fonction" sync
+    connect CollecteDeFilmRadar.ExportDeMesFilms       -> Suivi.ExportDeMesFilms over "Appel de fonction" sync
+    connect CollecteDeFilmRadar.ExportDuRadar          -> Alertes.ExportDuRadar over "Appel de fonction" sync
+    connect CollecteDeFilmRadar.ExportDuCompte         -> Identite.ExportDuCompte over "Appel de fonction" sync
+    connect CollecteDeFilmRadar.ExportDesConsentements -> Consentements.ExportDesConsentements over "Appel de fonction" sync
+    connect CollecteDeFilmRadar.ExportDesJournaux      -> JournauxEtMesures.ExportDesJournaux over "Appel de fonction" sync
+
+    // Vers l'extérieur, tous par AppelsSortants. Le premier délai double à chaque essai, plus une part aléatoire.
+    // Hors des pages, une reprise épuisée laisse le lot en file pour son passage suivant.
+    connect IntegrationDuCatalogue.SourceDuCatalogue -> CatalogueExterne.SourceDuCatalogue over "HTTPS/JSON" sync
+      :: "Depuis un lot de nuit" meta { delaiMs = 10000 essais = 8 premierDelaiMs = 1000 delaiMaxMs = 120000 partAleatoire = 0.25 coupeCircuit = true }
+    connect Programmes.SourceDesProgrammes -> SourceDesProgrammesTv.SourceDesProgrammes over "HTTPS/JSON" sync
+      :: "Depuis un lot ; format à confirmer avec la source" meta { delaiMs = 30000 essais = 8 premierDelaiMs = 1000 delaiMaxMs = 120000 partAleatoire = 0.25 coupeCircuit = true }
+    connect Courrier.TransportDEmails -> Messagerie.TransportDEmails over "HTTPS/JSON" sync
+      :: "Depuis un lot ; transmet la clé de l'envoi, pour qu'une reprise n'expédie pas deux fois" meta { delaiMs = 10000 essais = 6 premierDelaiMs = 500 delaiMaxMs = 30000 partAleatoire = 0.25 coupeCircuit = true }
+    connect Connexion.AuthentificationExterne -> Google.AuthentificationExterne over "OpenID Connect" sync
+      :: "Seul appel attendu par une page. Le code de Google ne sert qu'une fois : aucune reprise, la connexion par lien est proposée" meta { delaiMs = 5000 essais = 1 coupeCircuit = true }
+    connect Affiches.StockageDesAffiches -> Affichotheque.StockageDesAffiches over "S3" sync
+      :: "Chez l'hébergeur ; une affiche absente ne bloque pas la page" meta { delaiMs = 2000 essais = 3 premierDelaiMs = 100 delaiMaxMs = 500 partAleatoire = 0.25 coupeCircuit = true }
+    connect DroitsRgpd.RegistreHorsSauvegarde -> RegistreDesEffacements.RegistreHorsSauvegarde over "S3" sync
+      :: "Depuis un lot" meta { delaiMs = 5000 essais = 8 premierDelaiMs = 500 delaiMaxMs = 60000 partAleatoire = 0.25 coupeCircuit = true }
+    connect AccesAuxDonnees -> BaseDeDonnees over "SQL sur TLS" sync
+
+    // =========================================================================
+    // Déploiement
+    // =========================================================================
+    environment production {
+      node plateforme :: "Plateforme gérée, fournisseur à choisir" region "Union européenne" {
+        deploy Application replicas 1
+        resource baseProduction instantiates BaseDeDonnees tenancy dedicated {
+          stores FicheDeFilm, EntreeDuJournal, EvenementDeSecurite, Frequentation, EvenementEnAttente, CompteurDeLimite, Courriel
+        }
+        resource affichesProduction instantiates Affichotheque tenancy dedicated {
+          stores Affiche
+        }
+        resource registreProduction instantiates RegistreDesEffacements tenancy dedicated {
+          stores LigneDuRegistre
+        }
+      }
+    }
+    environment recette :: "Aucune donnée, aucun secret ni aucun compte de la production ; services extérieurs simulés, données synthétiques" {
+      node plateformeDeRecette region "Union européenne" {
+        deploy Application replicas 1
+        resource baseDeRecette instantiates BaseDeDonnees tenancy dedicated
+        resource affichesDeRecette instantiates Affichotheque tenancy dedicated
+        resource registreDeRecette instantiates RegistreDesEffacements tenancy dedicated
+      }
+    }
+  }
+}

@@ -1005,7 +1005,9 @@ product "FilmRadar" {
               en France, réalisateur, acteurs, genre, durée, synopsis), téléfilms compris ?"
     context "Conditionne la recherche et le rapprochement diffusion → film ; licence à vérifier, en particulier pour l'affichage public des synopsis et des affiches.
              Réserve à vérifier au fil de l'avancement : les affiches doivent pouvoir s'afficher sans déposer
-             de traceur (politique « Pas de consentement aux cookies » de socle/organisation.prd), sinon FilmRadar doit les servir lui-même"
+             de traceur (politique « Pas de consentement aux cookies » de socle/organisation.prd), sinon FilmRadar doit les servir lui-même.
+             Le catalogue est intégré chaque jour par lots : la source doit permettre de lire les films nouveaux ou modifiés depuis une date,
+             et sa licence de conserver leurs fiches et leurs affiches"
     owner "Anthony (porteur du produit)"
     deadline 2026-12-15
     status open

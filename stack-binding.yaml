@@ -1,0 +1,105 @@
+# Liaison technique de film_radar.arch : ce que chaque élément devient en Clojure.
+# Versions publiées les plus récentes au 2026-11-30 ; à figer et à contrôler (REQ-SEC-014) à la création du projet.
+stack: clojure
+
+conventions:
+  rootNamespace: film-radar
+  build: deps-edn              # un seul module déployable
+  deploy: image-conteneur      # REQ-LIV-001 à 004 : compilée, sans sources ni outils
+  namespaces:                  # un espace de noms par composant
+    contrats: film-radar.contrats
+    metier: film-radar.<contexte>.<module>
+    technique: film-radar.technique.<composant>
+    socle: socle.<composant>   # prêt à devenir une bibliothèque à la deuxième application
+
+# Code commun, gardé dans ce projet tant qu'une seule application l'utilise.
+# Un composant du socle n'appelle l'application que par un port qu'il définit lui-même.
+socle:
+  composants: [ServeurHttp, LimitesDeRequetes, RessourcesStatiques, ProtectionDesEntrees, Identite, Connexion, Consentements, ChangementsDePolitique, DroitsRgpd, MoteurDEvenements, Ordonnanceur, JournauxEtMesures, Liens, Courrier, AppelsSortants, AccesAuxDonnees, Reglages, PointDeControle]
+  portsVersLApplication: [TraitementDesPages, CollecteDesDonnees]
+
+types:
+  string: string
+  int: long
+  integer: long
+  long: long
+  double: double
+  decimal: java.math.BigDecimal
+  boolean: boolean
+  date: java.time.LocalDate
+  datetime: java.time.Instant  # affiché à l'heure de Paris, stocké en UTC
+  time: java.time.LocalTime
+  instant: java.time.Instant
+  duration: java.time.Duration
+  uuid: java.util.UUID
+  binary: bytes
+  void: nil
+  list<T>: vector
+  set<T>: set
+  map<K,V>: map
+  struct: malli-schema
+  enum: keyword-enum
+  union: malli-multi
+  typedef: malli-alias
+  exception: ex-info
+  interface: defprotocol
+
+protocols:
+  "Appel de fonction":     { client: protocole-clojure, endpoint: protocole-clojure, codec: aucun }
+  "HTTPS":                 { client: navigateur, endpoint: reitit-ring, codec: hiccup }
+  "HTTPS/JSON":            { client: java.net.http.HttpClient, endpoint: reitit-ring, codec: jsonista }
+  "OpenID Connect":        { client: java.net.http.HttpClient, endpoint: reitit-ring, codec: buddy-sign }
+  "S3":                    { client: awssdk-s3, endpoint: hebergeur, codec: binaire }
+  "SQL sur TLS":           { client: next.jdbc, endpoint: PostgreSQL, codec: sql-parametre }
+  "Commande d'exploitation": { client: ligne-de-commande, endpoint: fonction-principale, codec: aucun }
+
+brokers:
+  PostgreSQL: table-de-file    # SELECT … FOR UPDATE SKIP LOCKED par lots ; LISTEN/NOTIFY pour réveiller ; aucune bibliothèque
+
+# Composant ou usage → bibliothèque
+libraries:
+  langage:               { lib: org.clojure/clojure, version: "1.12.7" }
+  serveurHttp:           { lib: ring/ring-jetty-adapter, version: "1.15.6" }
+  requetes:              { lib: ring/ring-core, version: "1.15.6" }
+  routes:                { lib: metosin/reitit, version: "0.11.0" }
+  antiFalsification:     { lib: ring/ring-anti-forgery, version: "1.4.0" }        # REQ-SWB-003
+  validation:            { lib: metosin/malli, version: "0.20.4" }                # REQ-SEC-004
+  pages:                 { lib: hiccup/hiccup, version: "2.0.0" }                 # échappe par défaut : REQ-SWB-006
+  javascript:            { lib: aucune }                                          # natif, REQ-SOB-003
+  json:                  { lib: metosin/jsonista, version: "1.0.2" }
+  jetons:                { lib: buddy/buddy-sign, version: "3.6.1-359" }          # Liens, OpenID Connect
+  base:                  { lib: com.github.seancorfield/next.jdbc, version: "1.4.72" }
+  pilote:                { lib: org.postgresql/postgresql, version: "42.7.15" }
+  pool:                  { lib: com.zaxxer/HikariCP, version: "7.1.0" }           # deux pools : pages, lots
+  migrations:            { lib: migratus/migratus, version: "1.6.9" }             # REQ-CMP-003 à 005
+  stockageObjet:         { lib: software.amazon.awssdk/s3, version: "2.59.13" }
+  reprises:              { lib: diehard/diehard, version: "0.12.1" }              # REQ-EXP-006
+  ordonnanceur:          { lib: aucune }                                          # ScheduledExecutorService et verrou PostgreSQL
+  assemblage:            { lib: integrant/integrant, version: "1.0.1" }
+  journaux:              { lib: com.taoensso/telemere, version: "1.4.0" }         # traces techniques ; journaux JRN en base
+  tests:                 { lib: lambdaisland/kaocha, version: "1.91.1392", portee: test }
+  testsGeneratifs:       { lib: org.clojure/test.check, version: "1.1.3", portee: test }
+  testsDeNavigateur:     { lib: com.microsoft.playwright/playwright, version: "1.65.1", portee: test }
+  testsDAccessibilite:   { lib: com.deque.html.axe-core/playwright, version: "4.14.1", portee: test }
+
+# AppelsSortants : les réglages d'un appel sont dans le meta de son connecteur (film_radar.arch)
+reprises:
+  delai: "with-timeout, delaiMs"
+  essais: "with-retry, :max-retries = essais - 1"
+  attente: ":backoff-ms [premierDelaiMs delaiMaxMs 2.0] : double à chaque essai, plafonnée"
+  partAleatoire: ":jitter-factor partAleatoire"
+  coupeCircuit: "with-circuit-breaker"
+  retenter: [connexion refusée, délai dépassé, HTTP 429 en respectant Retry-After, HTTP 502, HTTP 503, HTTP 504]
+  nePasRetenter: [autres HTTP 4xx, refus du domaine, appel sans clé qui n'est pas une lecture]
+
+caches:
+  filmsEtFiches:     { ou: PostgreSQL, duree: jusqu'au lot suivant, raison: REQ-CAT-006 et REQ-CAT-007 }
+  affiches:          { ou: stockage objet puis navigateur, duree: 30 jours dans le navigateur, raison: REQ-TRC-001 et REQ-SOB-002 }
+  ressourcesStatiques: { ou: mémoire du serveur puis navigateur, duree: un an avec empreinte dans le nom, raison: REQ-SOB-006 et REQ-DEP-001 }
+  pages:             { ou: aucun, raison: REQ-DEP-001 et REQ-LEG-008 }
+  compteursDeLimite: { ou: PostgreSQL table non journalisée, duree: 24 heures après la fenêtre, raison: REQ-SEC-019 }
+  sessionsConsentementsEtatDuCompte: { ou: aucun, raison: une déconnexion ou un retrait agit tout de suite }
+
+base:
+  recherche: "extensions pg_trgm et unaccent, index GIN sur le titre normalisé"   # REQ-CAT-004, REQ-CAT-006
+  roles: [application, migration, purge-des-journaux]                             # REQ-JRN-008

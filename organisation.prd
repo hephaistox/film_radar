@@ -159,6 +159,7 @@ product "Politiques de l'organisation" {
           AC-909-05 "Une suppression confirmée ne peut pas être annulée, et j'en suis prévenu avant de confirmer"
           AC-909-06 "Avant de confirmer, on me propose d'exporter mes données"
           AC-909-07 "Si j'ai demandé un export, mes données ne sont pas effacées avant d'y avoir été rassemblées"
+          AC-909-08 "Je reçois par e-mail un lien pour télécharger mon export, valable 7 jours même si mon compte est effacé entre-temps"
         }
       }
     }

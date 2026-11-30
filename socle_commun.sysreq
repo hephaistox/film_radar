@@ -348,6 +348,15 @@ requirements "Sécurité du serveur" scoped-to SecuriteServeur {
      que pour ces limites, et les effacer au plus tard 24 heures après la fin de la fenêtre la plus longue,
      hors événements inscrits au journal de sécurité (REQ-SEC-013)."
     priority must
+
+  REQ-SEC-020 "Exploitants habilités" : ubiquitous
+    depends-on REQ-SEC-003
+    source "Constraint: Sécurité"
+    :: "L'exploitant se connecte comme tout utilisateur : pas de second moyen d'entrer, pas de mot de passe.
+        Retirer une adresse de la liste retire l'accès"
+    "L'application doit réserver ses fonctions d'exploitation aux utilisateurs connectés dont l'adresse e-mail figure
+     sur la liste des exploitants fixée par configuration."
+    priority must
 }
 
 // -----------------------------------------------------------------------------
@@ -952,5 +961,27 @@ requirements "Exploitation" scoped-to Exploitation {
     :: "Perdre ses données, c'est perdre toute la valeur accumulée par l'utilisateur"
     "L'application doit pouvoir restaurer les données et les consentements de ses utilisateurs avec une perte
      d'au plus 24 heures de modifications."
+    priority should
+
+  REQ-EXP-005 "Durée de conservation des sauvegardes" : ubiquitous
+    depends-on REQ-EXP-004
+    source "Constraint: Exploitation"
+    :: "Une donnée effacée survit dans les sauvegardes : leur durée borne cette survie. Vaut aussi pour les copies de l'hébergeur"
+    "L'application ne doit conserver aucune sauvegarde plus de 30 jours."
+    priority must
+
+  REQ-EXP-006 "Reprise des appels extérieurs" : unwanted
+    source "Constraint: Exploitation"
+    :: "Une panne passagère ne doit pas devenir un échec, ni un afflux de reprises prolonger la panne. Ne vaut que pour
+        un appel sans effet s'il est répété (REQ-CMP-007, REQ-CMP-008)"
+    "Si un appel à un service externe échoue pour une cause passagère, alors l'application doit le retenter après un délai
+     qui double à chaque essai, augmenté d'une part aléatoire, jusqu'à la limite déclarée pour cet appel."
+    priority should
+
+  REQ-EXP-007 "Pages indépendantes des services externes" : ubiquitous
+    source "Constraint: Exploitation"
+    :: "Un service lent ne doit pas ralentir les pages : ces échanges se font par lots, hors des requêtes"
+    "L'application ne doit faire attendre à aucune de ses pages la réponse d'un service externe,
+     hors connexion par un fournisseur d'identité."
     priority should
 }

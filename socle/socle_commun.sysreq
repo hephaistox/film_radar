@@ -8,7 +8,8 @@
 //               une donnée locale ou un identifiant d'appareil dans une application installée.
 // Contextes : Affichage (AFF), Traceurs et services tiers (TRC), Sécurité du serveur (SEC), Testabilité (TST),
 //             Informations légales (LEG), Compatibilité entre versions (CMP), Accessibilité (ACC),
-//             Livraison (LIV), Code (COD), Journaux et mesure (JRN), Exploitation (EXP), Performances (PRF).
+//             Livraison (LIV), Code (COD), Journaux et mesure (JRN), Exploitation (EXP), Performances (PRF),
+//             Chaîne de déploiement (CHD).
 // Identifiants réservés, à ne pas attribuer : REQ-AFF-004 à 006.
 
 // -----------------------------------------------------------------------------
@@ -806,14 +807,14 @@ requirements "Performances" scoped-to Performances {
     priority should
 
   REQ-PRF-004 "Mesures publiées" : ubiquitous
-    depends-on REQ-PRF-002
+    depends-on REQ-PRF-002, REQ-CHD-006
     source "AC-910-03"
     :: "Des faits plutôt que des promesses : poids d'une page et du JavaScript, score d'écoconception
         (REQ-SOB-002, 003, 005 de socle_web.sysreq), taille d'une application installée, résultat du dernier
         contrôle d'accessibilité automatique. Mesurées à chaque déploiement, elles ne peuvent pas dériver
         de la réalité"
     "L'application doit afficher sur sa page « Performances », pour chaque engagement mesurable, la dernière valeur
-     mesurée, le seuil visé et la date de la mesure, produits par sa chaîne de déploiement."
+     mesurée, le seuil visé et la date de la mesure, produits par sa chaîne de déploiement (REQ-CHD-006)."
     priority should
 
   REQ-PRF-005 "Renvoi aux documents de référence" : ubiquitous
@@ -889,6 +890,80 @@ requirements "Livraison" scoped-to Livraison {
     :: "Horloge réglable (REQ-TST-005), services simulés (REQ-TST-004), comptes de test, pages de débogage"
     "L'application ne doit offrir en production aucune fonction, aucun compte ni aucun accès réservé
      au développement ou à la recette."
+    priority must
+}
+
+// -----------------------------------------------------------------------------
+// Chaîne de déploiement — ce qui est vérifié et mesuré à chaque version
+// -----------------------------------------------------------------------------
+// Fixe ce que la chaîne fait, pas avec quoi : les outils (intégration continue, contrôle d'accessibilité,
+// mesure EcoIndex…) se choisissent dans la liaison technique de chaque application. Les contrôles qui portent
+// sur une exigence « must » bloquent le déploiement ; les mesures des exigences « should » sont publiées,
+// et leurs écarts déclarés (REQ-PRF-006).
+
+requirements "Chaîne de déploiement" scoped-to ChaineDeDeploiement {
+  prd-source "organisation.prd"
+
+  REQ-CHD-001 "Déploiement par la chaîne seulement" : ubiquitous
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "Aucun déploiement à la main : chaque version qui tourne est passée par tous les contrôles,
+        et se retrouve dans l'outil de gestion de versions"
+    "L'application ne doit être déployée, en recette comme en production, que par sa chaîne de déploiement
+     automatisée, à partir d'une version enregistrée dans son outil de gestion de versions."
+    priority must
+
+  REQ-CHD-002 "Tests réussis" : unwanted
+    depends-on REQ-CHD-001
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "La stratégie de test relève des règles de développement ; la chaîne garantit qu'elle est appliquée"
+    "Si un test automatisé de l'application échoue, alors sa chaîne de déploiement ne doit pas déployer cette version."
+    priority must
+
+  REQ-CHD-003 "Contenu livré contrôlé" : unwanted
+    depends-on REQ-CHD-001
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "Vérifie mécaniquement la livraison minimale (REQ-LIV-001 à 003) et l'absence de dépendance vulnérable
+        (REQ-SEC-014) sur ce qui va réellement être déployé, pas sur les sources"
+    "Si ce qui va être déployé contient un fichier source ou de développement, un outil ou une dépendance
+     inutiles à l'exécution, ou une dépendance présentant une vulnérabilité publiée de gravité critique ou haute,
+     alors la chaîne de déploiement ne doit pas déployer cette version."
+    priority must
+
+  REQ-CHD-004 "Contrôle d'accessibilité automatique" : event-driven
+    depends-on REQ-CHD-001
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "Un outil automatique ne trouve qu'une partie des défauts WCAG (REQ-ACC-001) ; il empêche au moins
+        les régressions les plus visibles. Un audit humain reste nécessaire pour se dire conforme (REQ-PRF-007)"
+    "Quand une version est construite, la chaîne de déploiement doit contrôler automatiquement l'accessibilité
+     de chacune des pages ou écrans principaux de l'application, dans les modes clair et sombre, et enregistrer
+     le nombre de défauts relevés par niveau."
+    priority should
+
+  REQ-CHD-005 "Mesure de la sobriété" : event-driven
+    depends-on REQ-CHD-001
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "Pour une application web : poids d'une page et de son JavaScript, part de code utile, score EcoIndex
+        (REQ-SOB-002 à 005 de socle_web.sysreq), sur les pages principales que l'application déclare.
+        Pour une application installée : taille du paquet téléchargé"
+    "Quand une version est construite, la chaîne de déploiement doit mesurer, sur chacune des pages ou écrans
+     principaux de l'application, chacun des seuils chiffrés de sobriété qui s'appliquent à elle."
+    priority should
+
+  REQ-CHD-006 "Mesures livrées avec la version" : event-driven
+    depends-on REQ-CHD-004, REQ-CHD-005
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "Les chiffres de la page « Performances » (REQ-PRF-004) sont ceux de la version qui tourne : ni saisis
+        à la main, ni calculés par l'application en production"
+    "Quand une version est déployée, la chaîne de déploiement doit livrer avec elle les résultats de ses contrôles
+     et de ses mesures, avec le seuil visé et la date de chacun."
+    priority should
+
+  REQ-CHD-007 "Recette avant production" : ubiquitous
+    depends-on REQ-CHD-001, REQ-TST-001, REQ-TST-007
+    source "Constraint: Chaîne de déploiement vérifiée"
+    :: "La production reçoit exactement ce qui a été vérifié, et pas une version reconstruite entre-temps"
+    "La chaîne de déploiement ne doit déployer en production que le livrable déjà déployé en recette,
+     et seulement si son état de santé (REQ-TST-007) y est bon."
     priority must
 }
 

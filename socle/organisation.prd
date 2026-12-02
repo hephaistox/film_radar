@@ -278,6 +278,14 @@ product "Politiques de l'organisation" {
     source organizational
   }
 
+  constraint "Chaîne de déploiement vérifiée" {
+    statement "Chaque application n'est déployée que par une chaîne automatisée qui, à chaque version, vérifie
+               ce que le socle exige (tests, contenu livré, dépendances, accessibilité, sobriété), passe par la recette
+               avant la production, et publie ses mesures sur la page « Performances ». Les outils relèvent de
+               la liaison technique de chaque application"
+    source organizational
+  }
+
   constraint "Traçabilité et mesure" {
     statement "Chaque application trace les événements de sécurité et les actions de ses utilisateurs connectés,
                et mesure la fréquentation de ses pages et points d'entrée, dans les limites du RGPD : fréquentation anonyme,

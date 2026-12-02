@@ -165,6 +165,36 @@ product "Politiques de l'organisation" {
     }
   }
 
+  feature FEAT-904 "Page « Performances »" {
+    summary "Une page publique qui explique en quoi l'application tient ses engagements : vie privée sans bandeau
+             ni pisteur, RGPD, accessibilité, sobriété, sécurité, tous types d'écrans, hébergement européen —
+             chacun avec sa preuve mesurée ou le document qui le détaille"
+    persona "Utilisateur"
+    value-proposition "Savoir, avant de s'inscrire, que l'application respecte sa vie privée, ses capacités et son appareil,
+                       sur des faits vérifiables plutôt que sur des promesses"
+    priority should
+    status proposed
+    non-goals {
+      "Afficher un label ou une certification que l'application n'a pas obtenus"
+      "Remplacer les mentions légales, la politique de confidentialité ou la déclaration d'accessibilité"
+    }
+    stories {
+      US-910 "En tant qu'utilisateur, je veux une page « Performances » qui décrit les engagements de l'application,
+              afin de savoir en quoi elle respecte ma vie privée, mon accessibilité et mon appareil." {
+        acceptance-criteria {
+          AC-910-01 "J'accède à la page depuis chaque page ou depuis le menu, sans connexion, à côté des informations légales"
+          AC-910-02 "La page présente chaque engagement en langage clair : pas de cookies à accepter ni de pisteur,
+                     respect du RGPD et hébergement dans l'Union européenne, accessibilité, sobriété, sécurité,
+                     tous types d'écrans"
+          AC-910-03 "Chaque engagement mesurable affiche sa dernière mesure et sa date, et chaque engagement renvoie
+                     au document qui le détaille"
+          AC-910-04 "La page dit honnêtement ce qui n'est pas encore atteint, plutôt que de le taire"
+          AC-910-05 "La page respecte elle-même ce qu'elle annonce : légère, lisible sans JavaScript, accessible"
+        }
+      }
+    }
+  }
+
   risk "Lien de connexion non reçu" {
     statement "Le lien de connexion arrive en courrier indésirable ou trop tard, et l'utilisateur abandonne l'inscription"
     likelihood medium

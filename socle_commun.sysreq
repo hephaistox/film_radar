@@ -8,7 +8,7 @@
 //               une donnée locale ou un identifiant d'appareil dans une application installée.
 // Contextes : Affichage (AFF), Traceurs et services tiers (TRC), Sécurité du serveur (SEC), Testabilité (TST),
 //             Informations légales (LEG), Compatibilité entre versions (CMP), Accessibilité (ACC),
-//             Livraison (LIV), Code (COD), Journaux et mesure (JRN), Exploitation (EXP).
+//             Livraison (LIV), Code (COD), Journaux et mesure (JRN), Exploitation (EXP), Performances (PRF).
 // Identifiants réservés, à ne pas attribuer : REQ-AFF-004 à 006.
 
 // -----------------------------------------------------------------------------
@@ -765,6 +765,89 @@ requirements "Accessibilité" scoped-to Accessibilite {
     :: "Dire ce qui ne marche pas encore et offrir un recours ; obligatoire pour certains organismes seulement"
     "L'application doit publier une déclaration d'accessibilité, accessible sans connexion, qui indique
      son niveau de conformité, ses défauts connus et un moyen de les signaler."
+    priority should
+}
+
+// -----------------------------------------------------------------------------
+// Performances — publier les engagements de l'application et leurs preuves
+// -----------------------------------------------------------------------------
+// Une page (ou un écran) « Performances » rassemble, pour le public, ce que le socle garantit. Elle résume
+// et renvoie ; le détail reste dans la politique de confidentialité (REQ-LEG-003) et la déclaration
+// d'accessibilité (REQ-ACC-021). Les mesures sont produites par la chaîne de déploiement, jamais saisies à la main.
+
+requirements "Performances" scoped-to Performances {
+  prd-source "organisation.prd"
+
+  REQ-PRF-001 "Accès à la page « Performances »" : ubiquitous
+    source "AC-910-01"
+    :: "Même accès que les informations légales (REQ-LEG-001) : un lien en pied de page sur le web,
+        une entrée de menu dans une application installée"
+    "L'application doit donner accès, depuis chacune de ses pages ou depuis son menu principal, et sans connexion,
+     à une page « Performances »."
+    priority should
+
+  REQ-PRF-002 "Engagements présentés" : ubiquitous
+    depends-on REQ-PRF-001
+    source "AC-910-02"
+    :: "Un engagement par politique de l'organisation, dit en langage clair, sans jargon réglementaire"
+    "L'application doit présenter sur sa page « Performances » au moins les engagements suivants : aucune demande
+     de consentement aux cookies et aucun traceur autre que ceux dispensés de consentement (REQ-TRC-001),
+     aucune mesure d'audience par traceur ni aucun profilage, traitement des données personnelles conforme au RGPD
+     avec leur hébergement dans l'Union européenne, niveau d'accessibilité visé (REQ-ACC-001), sobriété des pages,
+     échanges chiffrés et sécurité du serveur, et utilisation sur tous types d'écrans."
+    priority should
+
+  REQ-PRF-003 "Liste des traceurs" : ubiquitous
+    depends-on REQ-PRF-002, REQ-LEG-004
+    source "AC-910-02"
+    :: "La preuve la plus parlante de l'absence de bandeau : dire exactement ce qui est déposé, et rien d'autre"
+    "L'application doit nommer sur sa page « Performances » chacun des traceurs qu'elle peut déposer, avec le moment
+     où il est déposé, et renvoyer à la liste détaillée de sa politique de confidentialité."
+    priority should
+
+  REQ-PRF-004 "Mesures publiées" : ubiquitous
+    depends-on REQ-PRF-002
+    source "AC-910-03"
+    :: "Des faits plutôt que des promesses : poids d'une page et du JavaScript, score d'écoconception
+        (REQ-SOB-002, 003, 005 de socle_web.sysreq), taille d'une application installée, résultat du dernier
+        contrôle d'accessibilité automatique. Mesurées à chaque déploiement, elles ne peuvent pas dériver
+        de la réalité"
+    "L'application doit afficher sur sa page « Performances », pour chaque engagement mesurable, la dernière valeur
+     mesurée, le seuil visé et la date de la mesure, produits par sa chaîne de déploiement."
+    priority should
+
+  REQ-PRF-005 "Renvoi aux documents de référence" : ubiquitous
+    depends-on REQ-PRF-002
+    source "AC-910-03"
+    :: "La page résume ; elle ne doit pas devenir une seconde politique de confidentialité qui la contredirait"
+    "L'application doit renvoyer, depuis chaque engagement de sa page « Performances », au document qui le détaille :
+     politique de confidentialité, déclaration d'accessibilité ou mentions légales."
+    priority should
+
+  REQ-PRF-006 "Écarts déclarés" : unwanted
+    depends-on REQ-PRF-002
+    source "AC-910-04"
+    :: "Une mesure au-dessus de son seuil ou une dérogation déclarée par l'application (README) se dit ;
+        la taire ferait de la page une publicité trompeuse (Code de la consommation, art. L121-2)"
+    "Si un engagement n'est pas atteint, par une mesure hors seuil ou par une dérogation de l'application,
+     alors l'application doit l'indiquer sur sa page « Performances », avec ce qui est prévu pour y remédier."
+    priority should
+
+  REQ-PRF-007 "Pas de label non obtenu" : unwanted
+    depends-on REQ-PRF-002
+    source "US-910"
+    :: "« Conforme RGAA », « certifié RGPD »… n'existent qu'après un audit ou une certification réels"
+    "Si l'application n'a pas obtenu un label, une certification ou un audit, alors elle ne doit pas s'en prévaloir
+     sur sa page « Performances »."
+    priority must
+
+  REQ-PRF-008 "Page exemplaire" : ubiquitous
+    depends-on REQ-PRF-001
+    source "AC-910-05"
+    :: "La page est souvent la première visitée par un utilisateur exigeant : elle ne charge aucun composant tiers
+        et tient elle-même ses seuils de sobriété"
+    "L'application doit servir sa page « Performances » sans aucun composant ou service tiers, et en respectant
+     les seuils qu'elle y publie."
     priority should
 }
 

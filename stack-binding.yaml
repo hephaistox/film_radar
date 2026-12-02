@@ -82,6 +82,17 @@ libraries:
   testsDeNavigateur:     { lib: com.microsoft.playwright/playwright, version: "1.65.1", portee: test }
   testsDAccessibilite:   { lib: com.deque.html.axe-core/playwright, version: "4.14.1", portee: test }
 
+# Chaîne de déploiement (REQ-CHD de socle/socle_commun.sysreq), dans l'ordre ; seule à déployer (REQ-CHD-001)
+chaineDeDeploiement:
+  - { etape: tests,           outil: "kaocha",                               bloque: oui, exigences: "REQ-CHD-002" }
+  - { etape: image,           outil: "image-conteneur",                      bloque: oui, exigences: "REQ-LIV-001 à 004" }
+  - { etape: contenuLivre,    outil: "à choisir",                            bloque: oui, exigences: "REQ-CHD-003 et REQ-SEC-014" }
+  - { etape: accessibilite,   outil: "axe-core avec Playwright",             bloque: non, exigences: "REQ-CHD-004" }
+  - { etape: sobriete,        outil: "Playwright et EcoIndex (à choisir)",   bloque: non, exigences: "REQ-CHD-005 et REQ-SOB-002 à 005" }
+  - { etape: mesures,         outil: "fichier ajouté à l'image",             bloque: non, exigences: "REQ-CHD-006 et REQ-PRF-004" }
+  - { etape: recette,         outil: "plateforme, puis point de contrôle",   bloque: oui, exigences: "REQ-CHD-007 et REQ-TST-007" }
+  - { etape: production,      outil: "plateforme, même image que la recette", bloque: oui, exigences: "REQ-CHD-007" }
+
 # AppelsSortants : les réglages d'un appel sont dans le meta de son connecteur (film_radar.arch)
 reprises:
   delai: "with-timeout, delaiMs"

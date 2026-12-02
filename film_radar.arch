@@ -458,7 +458,7 @@ architecture FilmRadarArchitecture :: "Surveiller la télévision pour les films
     container Application :: "Le seul bloc déployé : pages rendues par le serveur et lots. L'image ne contient que ce qui sert à l'exécution"
         technology "Clojure/Ring sur JVM, serveur Jetty"
         satisfies [REQ-LIV-001, REQ-LIV-002, REQ-LIV-003, REQ-LIV-004, REQ-SEC-014, REQ-CMP-002, REQ-CMP-003, REQ-CMP-004, REQ-CMP-005,
-                   REQ-EXP-007] {
+                   REQ-EXP-007, REQ-CHD-001, REQ-CHD-002, REQ-CHD-003, REQ-CHD-004, REQ-CHD-005, REQ-CHD-006, REQ-CHD-007] {
 
       // ----- Entrée ----------------------------------------------------------
       component ServeurHttp :: "Jetty derrière la terminaison TLS de la plateforme ; nombre de fils, tailles et durées bornés"
@@ -494,7 +494,8 @@ architecture FilmRadarArchitecture :: "Surveiller la télévision pour les films
                      REQ-ACC-019, REQ-ACC-021, REQ-WAC-001, REQ-WAC-002, REQ-WAC-003, REQ-WAC-004, REQ-WAC-005,
                      REQ-IMP-001, REQ-IMP-002, REQ-IMP-003, REQ-SOB-001, REQ-SOB-002, REQ-SOB-003, REQ-SOB-004, REQ-SOB-005, REQ-SOB-006,
                      REQ-DEP-001, REQ-DEP-002, REQ-REF-001, REQ-REF-002, REQ-REF-003, REQ-REF-004, REQ-REF-005, REQ-REF-006,
-                     REQ-SWB-006, REQ-SWB-008, REQ-CMP-006, REQ-NFR-014, REQ-CAT-010, REQ-CPT-024] {
+                     REQ-SWB-006, REQ-SWB-008, REQ-CMP-006, REQ-NFR-014, REQ-CAT-010, REQ-CPT-024,
+                     REQ-PRF-001, REQ-PRF-002, REQ-PRF-003, REQ-PRF-004, REQ-PRF-005, REQ-PRF-006, REQ-PRF-007, REQ-PRF-008] {
         provides TraitementDesPages
         requires ConsulterLesFilms
         requires LectureDesAffiches
